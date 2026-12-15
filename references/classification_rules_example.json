@@ -1,0 +1,15 @@
+{
+  "default_collection": "文献/00_待核对",
+  "by_bib_key": {
+    "example2024": "文献/01_综述_指南与背景"
+  },
+  "by_zotero_key": {
+    "ABCD1234": "文献/02_临床预后与应变意义"
+  },
+  "keyword_rules": [
+    {
+      "collection": "文献/01_综述_指南与背景",
+      "patterns": ["review", "survey", "consensus", "guideline"]
+    }
+  ]
+}
