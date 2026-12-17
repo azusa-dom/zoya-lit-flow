@@ -4,7 +4,16 @@
 
 An offline, standard-library Python toolkit for auditing a personal Zotero library and turning a curated project bibliography into traceable evidence, proposal and grant briefs.
 
-[交互版中文教程 / Chinese tutorial](docs/interactive-tutorial.md) · [PDF](docs/interactive-tutorial.pdf) · [快速体验](#快速体验) · [证据记录与申请示例](references/research_workflow.md) · [Zotero 对账](#zotero-对账) · [Agent Skill](SKILL.md) · [MIT](LICENSE)
+[快速体验](#快速体验) · [证据记录与申请示例](references/research_workflow.md) · [Zotero 对账](#zotero-对账) · [Agent Skill](SKILL.md) · [MIT](LICENSE)
+
+## 跟做一次 · Try it once
+
+| 你想练什么？ | 中文 | English |
+|---|---|---|
+| 把反例写成下一步实验 / Turn a counterexample into a study aim | [开题跟练](docs/proposal.zh.md) | [Proposal exercise](docs/proposal.en.md) |
+| 把目标对回评审条款 / Map an aim to a funding criterion | [基金跟练](docs/grant.zh.md) | [Grant exercise](docs/grant.en.md) |
+
+First time? Start with the proposal. The examples are fictional and run locally without Zotero. 终端提示和成品标签为中文，英文跟练把实际提示和英文答案并排列出。
 
 两个入口独立运行。Zotero + Better BibTeX 管书目信息，项目证据表管“哪一页支持什么、哪里有反例、接下来怎么验证”。不需要把文库上传到第三方，也不需要先跑同步脚本。
 
@@ -19,7 +28,7 @@ An offline, standard-library Python toolkit for auditing a personal Zotero libra
 
 ## 交互模式：一步一步问
 
-第一次用，建议打开 [交互版中文教程](docs/interactive-tutorial.md)。可照着合成 cine CMR 例子做一轮开题，再切换到自有项目。
+从上面的跟练任选一条。想查完整字段或批量模式，再翻[详细参考](docs/interactive-tutorial.md)或下载[中文 PDF](docs/interactive-tutorial.pdf)。
 
 在仓库目录运行 `python3 scripts/wizard.py`。不用一次准备完整申请，也不需要启动 Zotero。一次会话核对一个研究问题。
 
