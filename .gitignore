@@ -11,3 +11,36 @@ zotero_sync/
 01_missing_from_zotero.bib
 02_zotero_update.js
 audit_data.json
+
+# Private projects, generated reports, reference exports and research data
+private/
+.env.*
+*.bib
+*.bibtex
+!examples/demo.bib
+*.ris
+*.pdf
+*.rdf
+*.db
+*.db-*
+*.sqlite.*
+*.tsv
+*.dcm
+*.nii
+*.nii.gz
+*.key
+*.pem
+00_zotero_audit_report.md
+evidence-map.json
+review.md
+background.md
+gap.md
+proposal.md
+grant.md
+project.json
+!examples/project.json
+*.private.json
+classification_rules.json
+
+# Fictional CMR example supplied with the interactive tutorial
+!examples/cine-cmr-demo.bib
