@@ -1,23 +1,8 @@
 #!/usr/bin/env python3
-"""
-zoya-lit-flow: Safe, read-only Zotero library auditor and sync-bundle generator.
+"""Personal-library audit only. Export a non-deleting, preview-first Zotero plan.
 
-Never modifies ~/Zotero/zotero.sqlite directly. Instead:
-1. Copies zotero.sqlite (+wal/+shm) to a temp dir for lock-free read-only inspection.
-2. Detects exact DOI duplicates, title duplicates, preprint-vs-published pairs,
-   inbox duplicates, missing PDFs/DOIs/abstracts, and protects any item with
-   PDF annotations or notes.
-3. Optionally compares Zotero against:
-   - a project's references.bib (--bib), and/or
-   - an authoritative local PDF folder tree (--pdf-root, e.g. iCloud 文献/).
-4. Generates:
-   - 00_zotero_audit_report.md   (human-readable audit & action plan)
-   - 01_missing_from_zotero.bib  (BibTeX entries missing from Zotero, ready to import)
-   - 02_zotero_update.js         (official Zotero Developer JS Runner script with DRY_RUN;
-                                  supports filing, DOI backfill, safe inbox dedup, tagging,
-                                  and automatic local PDF attachment via Zotero API)
-   - missing_pdfs.csv            (CSV for open-access PDF lookup)
-   - audit_data.json             (full machine-readable audit)
+Read a SQLite snapshot through the backup API. Only human-confirmed changes
+inside Zotero can mutate the library. Never treat an equal title as a DOI.
 """
 
 import argparse
@@ -26,24 +11,24 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
-import tempfile
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
 from collections import defaultdict
 from datetime import datetime
 
-
-def norm_doi(s: str) -> str:
-    s = (s or "").strip().lower()
-    s = re.sub(r"^https?://(dx\.)?doi\.org/", "", s)
-    s = s.rstrip(".,; ")
-    return s
+if __package__:
+    from .bibliography import norm_doi, parse_bib
+else:
+    from bibliography import norm_doi, parse_bib
 
 
 def norm_title(s: str) -> str:
-    s = re.sub(r"[{}]", "", s or "")
-    s = re.sub(r"\\[a-zA-Z]+\{([^}]*)\}", r"\1", s)
-    return re.sub(r"[^a-z0-9]+", "", s.lower())
+    s = re.sub(r"\\[a-zA-Z]+\{([^}]*)\}", r"\1", s or "")
+    s = re.sub(r"[{}]", "", s)
+    return "".join(c for c in s.lower() if c.isalnum())
 
 
 def is_preprint_doi(doi: str) -> bool:
@@ -62,87 +47,35 @@ def md5_file(path: str) -> str:
     return h.hexdigest()
 
 
-def parse_bib(bib_path: str):
-    with open(bib_path, "r", encoding="utf-8", errors="replace") as f:
-        txt = f.read()
-
-    raw_entries = re.split(r"\n(?=@\w+\s*\{)", txt)
-    entries = []
-    for e in raw_entries:
-        e_strip = e.strip()
-        m = re.match(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", e_strip)
-        if not m:
-            continue
-        etype, key = m.group(1).lower(), m.group(2).strip()
-        if etype in ("comment", "preamble", "string"):
-            continue
-
-        def getf(name):
-            fm = re.search(rf"(?<![A-Za-z0-9_-]){name}\s*=\s*", e_strip, re.I)
-            if not fm:
-                return ""
-            pos = fm.end()
-            if pos >= len(e_strip):
-                return ""
-            ch = e_strip[pos]
-            if ch == "{":
-                depth = 0
-                start = pos + 1
-                i = pos
-                while i < len(e_strip):
-                    if e_strip[i] == "{":
-                        depth += 1
-                    elif e_strip[i] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            return re.sub(r"\s+", " ", e_strip[start:i].strip())
-                    i += 1
-                return ""
-            elif ch == '"':
-                m2 = re.match(r'"((?:[^"\\]|\\.)*)"', e_strip[pos:], re.S)
-                return re.sub(r"\s+", " ", m2.group(1).strip()) if m2 else ""
-            else:
-                m2 = re.match(r"([^,\s}]+)", e_strip[pos:])
-                return m2.group(1).strip() if m2 else ""
-
-        title = re.sub(r"[{}]", "", getf("title"))
-        doi = norm_doi(getf("doi"))
-        year = getf("year")
-        author = getf("author")
-        journal = getf("journal") or getf("booktitle") or getf("howpublished")
-        entries.append(
-            {
-                "key": key,
-                "type": etype,
-                "title": title,
-                "doi": doi,
-                "year": year,
-                "author": author,
-                "venue": journal,
-                "raw": e_strip,
-            }
-        )
-    return entries
-
-
 def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
-    tmp = tempfile.mkdtemp(prefix="zot_workflow_")
-    try:
-        for fn in ("zotero.sqlite", "zotero.sqlite-wal", "zotero.sqlite-shm"):
-            src = os.path.join(zotero_dir, fn)
-            if os.path.exists(src):
-                shutil.copy2(src, os.path.join(tmp, fn))
+    db = Path(zotero_dir).expanduser().resolve() / "zotero.sqlite"
+    if not db.is_file():
+        raise FileNotFoundError(db)
+    deadline = time.monotonic() + 60
 
-        conn = sqlite3.connect(os.path.join(tmp, "zotero.sqlite"))
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise TimeoutError("Snapshot timed out. Close Zotero and retry.")
+
+    # A private temporary SQLite DB; backup includes committed WAL frames.
+    with closing(sqlite3.connect("")) as conn:
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=3)) as source:
+            source.execute("PRAGMA query_only=ON")
+            source.backup(conn, pages=1024, progress=progress, sleep=0.1)
+        conn.execute("PRAGMA query_only=ON")
         cur = conn.cursor()
+        libraries = cur.execute("SELECT libraryID FROM libraries WHERE type='user'").fetchall()
+        if len(libraries) != 1:
+            raise ValueError("Expected exactly one personal library, not a group or feed.")
+        library_id = libraries[0][0]
 
         cur.execute(
             """
             SELECT c.collectionID, c.collectionName, c.parentCollectionID, c.key
             FROM collections c
             LEFT JOIN deletedCollections dc ON c.collectionID = dc.collectionID
-            WHERE dc.collectionID IS NULL
-            """
+            WHERE dc.collectionID IS NULL AND c.libraryID = ?
+            """, (library_id,)
         )
         col_raw = {
             r[0]: {"id": r[0], "name": r[1], "parent": r[2], "key": r[3]}
@@ -159,6 +92,8 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
 
         col_paths = {cid: col_path(cid) for cid in col_raw}
         col_key_by_path = {col_paths[cid]: col_raw[cid]["key"] for cid in col_raw}
+        if len(col_key_by_path) != len(col_paths) or any("/" in c["name"] for c in col_raw.values()):
+            raise ValueError("Ambiguous collection paths. Resolve duplicate names or slashes first.")
 
         cur.execute("SELECT itemTypeID, typeName FROM itemTypes")
         type_map = dict(cur.fetchall())
@@ -171,8 +106,8 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
             SELECT i.itemID, i.key, i.itemTypeID, i.dateAdded, i.dateModified
             FROM items i
             LEFT JOIN deletedItems d ON i.itemID = d.itemID
-            WHERE d.itemID IS NULL
-            """
+            WHERE d.itemID IS NULL AND i.libraryID = ?
+            """, (library_id,)
         )
         items = {}
         for iid, key, tid, da, dm in cur.fetchall():
@@ -185,9 +120,7 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
                 "dateAdded": da,
                 "dateModified": dm,
                 "fields": {},
-                "creators": [],
                 "cols": [],
-                "tags": [],
                 "has_pdf": False,
                 "pdfs": [],
                 "ann_count": 0,
@@ -200,39 +133,19 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
             FROM itemData id
             JOIN fields f ON id.fieldID = f.fieldID
             JOIN itemDataValues idv ON id.valueID = idv.valueID
-            """
+            JOIN items owner ON id.itemID = owner.itemID
+            WHERE owner.libraryID = ? AND f.fieldName IN ('title', 'date', 'DOI', 'publicationTitle')
+            """, (library_id,)
         )
         for iid, fn, val in cur.fetchall():
             if iid in items:
                 items[iid]["fields"][fn] = val
 
-        cur.execute(
-            """
-            SELECT ic.itemID, c.lastName, c.firstName
-            FROM itemCreators ic
-            JOIN creators c ON ic.creatorID = c.creatorID
-            ORDER BY ic.itemID, ic.orderIndex
-            """
-        )
-        for iid, ln, fn in cur.fetchall():
-            if iid in items:
-                items[iid]["creators"].append(f"{ln}, {fn}".strip(", "))
-
-        cur.execute("SELECT itemID, collectionID FROM collectionItems")
+        cur.execute("""SELECT ci.itemID, ci.collectionID FROM collectionItems ci
+                       JOIN items i ON ci.itemID = i.itemID WHERE i.libraryID = ?""", (library_id,))
         for iid, cid in cur.fetchall():
             if iid in items and cid in col_paths:
                 items[iid]["cols"].append(col_paths[cid])
-
-        cur.execute(
-            """
-            SELECT it.itemID, t.name
-            FROM itemTags it
-            JOIN tags t ON it.tagID = t.tagID
-            """
-        )
-        for iid, tname in cur.fetchall():
-            if iid in items:
-                items[iid]["tags"].append(tname)
 
         cur.execute(
             """
@@ -240,8 +153,8 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
             FROM itemAttachments ia
             JOIN items i ON ia.itemID = i.itemID
             LEFT JOIN deletedItems d ON ia.itemID = d.itemID
-            WHERE ia.parentItemID IS NOT NULL AND d.itemID IS NULL
-            """
+            WHERE ia.parentItemID IS NOT NULL AND d.itemID IS NULL AND i.libraryID = ?
+            """, (library_id,)
         )
         att_to_parent = {}
         for aid, akey, pid, ct, path in cur.fetchall():
@@ -269,43 +182,36 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
                     {"att_key": akey, "fname": fname, "path": real_path, "md5": md5}
                 )
 
-        try:
-            cur.execute(
-                """
-                SELECT ia.parentItemID, COUNT(*)
-                FROM itemAnnotations ia
-                LEFT JOIN deletedItems d ON ia.itemID = d.itemID
-                WHERE d.itemID IS NULL
-                GROUP BY ia.parentItemID
-                """
-            )
-            for aid, cnt in cur.fetchall():
-                pid = att_to_parent.get(aid)
-                if pid in items:
-                    items[pid]["ann_count"] += cnt
-        except Exception:
-            pass
+        cur.execute(
+            """
+            SELECT ia.parentItemID, COUNT(*)
+            FROM itemAnnotations ia
+            LEFT JOIN deletedItems d ON ia.itemID = d.itemID
+            JOIN items i ON ia.itemID = i.itemID
+            WHERE d.itemID IS NULL AND i.libraryID = ?
+            GROUP BY ia.parentItemID
+            """, (library_id,)
+        )
+        for aid, cnt in cur.fetchall():
+            pid = att_to_parent.get(aid)
+            if pid in items:
+                items[pid]["ann_count"] += cnt
 
-        try:
-            cur.execute(
-                """
-                SELECT n.parentItemID, COUNT(*)
-                FROM itemNotes n
-                LEFT JOIN deletedItems d ON n.itemID = d.itemID
-                WHERE n.parentItemID IS NOT NULL AND d.itemID IS NULL
-                GROUP BY n.parentItemID
-                """
-            )
-            for pid, cnt in cur.fetchall():
-                if pid in items:
-                    items[pid]["note_count"] += cnt
-        except Exception:
-            pass
+        cur.execute(
+            """
+            SELECT n.parentItemID, COUNT(*)
+            FROM itemNotes n
+            LEFT JOIN deletedItems d ON n.itemID = d.itemID
+            JOIN items i ON n.itemID = i.itemID
+            WHERE n.parentItemID IS NOT NULL AND d.itemID IS NULL AND i.libraryID = ?
+            GROUP BY n.parentItemID
+            """, (library_id,)
+        )
+        for pid, cnt in cur.fetchall():
+            if pid in items:
+                items[pid]["note_count"] += cnt
 
-        conn.close()
         return items, col_key_by_path
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def scan_pdf_root(pdf_root: str):
@@ -337,12 +243,12 @@ def scan_pdf_root(pdf_root: str):
     return pdfs
 
 
-def classify_item(title: str, venue: str, etype: str, key: str, rules: dict, default_col: str):
+def classify_item(title: str, venue: str, etype: str, key: str, rules: dict, default_col: str, *, key_type="bib"):
     if not rules:
         return default_col
-    if key and key in rules.get("by_bib_key", {}):
+    if key_type == "bib" and key and key in rules.get("by_bib_key", {}):
         return rules["by_bib_key"][key]
-    if key and key in rules.get("by_zotero_key", {}):
+    if key_type == "zotero" and key and key in rules.get("by_zotero_key", {}):
         return rules["by_zotero_key"][key]
 
     hay = f"{title} {venue} {etype}".lower()
@@ -357,8 +263,9 @@ def generate_zotero_js(actions: dict) -> str:
     return f"""// Auto-generated by zoya-lit-flow ({datetime.now().strftime('%Y-%m-%d %H:%M')})
 // Run inside Zotero: Tools -> Developer -> Run JavaScript
 // Step 1: Keep DRY_RUN = true and click Run to preview all planned changes.
-// Step 2: Change DRY_RUN = false and click Run to apply safely via official Zotero APIs.
+// Step 2: Review the plan manually. Writes are per item; back up first.
 
+const ALLOW_PDF_IMPORTS = false; // separate opt-in; don't reuse an old import plan
 const DRY_RUN = true;
 const ACTIONS = {payload_json};
 
@@ -367,14 +274,12 @@ async function run() {{
   const log = [];
   const summary = {{
     createdCollections: 0,
-    backfilledDOIs: 0,
-    removedFromInbox: 0,
     linkedToCollections: 0,
     filedImportedByBib: 0,
     attachedLocalPDFs: 0,
     importedStandalonePDFs: 0,
     taggedCandidates: 0,
-    skippedProtected: 0
+    skipped: 0
   }};
 
   const allCols = Zotero.Collections.getByLibrary(libraryID, true);
@@ -391,7 +296,11 @@ async function run() {{
     return parts.join("/");
   }}
   const colByPath = new Map();
-  for (const c of allCols) colByPath.set(getColPath(c), c);
+  for (const c of allCols) {{
+    const path = getColPath(c);
+    if (c.name.includes("/") || colByPath.has(path)) throw new Error("Ambiguous collection: " + path);
+    colByPath.set(path, c);
+  }}
 
   async function ensureCollection(path) {{
     if (!path) return null;
@@ -421,81 +330,31 @@ async function run() {{
     return parent;
   }}
 
-  // 1. Ensure target collections exist
-  for (const path of (ACTIONS.ensure_collections || [])) {{
-    await ensureCollection(path);
-  }}
-
-  // 2. Backfill missing DOIs
-  for (const op of (ACTIONS.backfill_dois || [])) {{
-    const item = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.key);
-    if (!item) continue;
-    const curDoi = (item.getField("DOI") || "").trim();
-    if (!curDoi && op.doi) {{
-      log.push((DRY_RUN ? "[DRY] Set DOI " : "[DOI] ") + op.key + " -> " + op.doi + " (" + op.title.slice(0, 50) + ")");
-      summary.backfilledDOIs++;
-      if (!DRY_RUN) {{
-        item.setField("DOI", op.doi);
-        await item.saveTx();
-      }}
-    }}
-  }}
-
-  // 3. Remove zero-annotation duplicate items from inbox collection
-  for (const op of (ACTIONS.clean_inbox_duplicates || [])) {{
-    const item = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.key);
-    if (!item) continue;
-    const notes = item.getNotes();
-    let annCount = 0;
-    for (const attID of item.getAttachments()) {{
-      const att = await Zotero.Items.getAsync(attID);
-      if (att && att.isPDFAttachment()) annCount += att.getAnnotations().length;
-    }}
-    if (notes.length > 0 || annCount > 0) {{
-      log.push("[SKIP-PROTECTED] " + op.key + " has notes/annotations (" + notes.length + "/" + annCount + ")");
-      summary.skippedProtected++;
-      continue;
-    }}
-    log.push((DRY_RUN ? "[DRY] Trash inbox duplicate: " : "[TRASH] ") + op.key + " (kept " + op.kept_key + " in " + op.kept_col + ")");
-    summary.removedFromInbox++;
-    if (!DRY_RUN) {{
-      item.deleted = true;
-      await item.saveTx();
-    }}
-  }}
-
-  // 4. Move / link existing items into target collections
+  // Only add memberships. Duplicate removal and DOI suggestions are report-only.
   for (const op of (ACTIONS.link_to_collection || [])) {{
     const item = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.key);
-    if (!item) continue;
+    if (!item || item.deleted || !item.isRegularItem()) continue;
     const targetCol = await ensureCollection(op.target_collection);
     if (!targetCol) continue;
     const alreadyIn = targetCol.id > 0 && item.getCollections().includes(targetCol.id);
-    const shouldRemove = op.remove_from_collection && colByPath.has(op.remove_from_collection) && item.getCollections().includes(colByPath.get(op.remove_from_collection).id);
-    if (!alreadyIn || shouldRemove) {{
-      log.push((DRY_RUN ? "[DRY] Link/Move " : "[LINK] ") + op.key + " -> " + op.target_collection + " (" + op.reason + ")");
+    if (!alreadyIn) {{
+      log.push((DRY_RUN ? "[DRY] Link " : "[LINK] ") + op.key + " -> " + op.target_collection + " (" + op.reason + ")");
       summary.linkedToCollections++;
       if (!DRY_RUN) {{
-        if (!alreadyIn) item.addToCollection(targetCol.id);
-        if (shouldRemove) item.removeFromCollection(colByPath.get(op.remove_from_collection).id);
+        item.addToCollection(targetCol.id);
         await item.saveTx();
       }}
     }}
   }}
 
-  // 5. File newly imported items (matched by DOI or normalized title) & attach matched local PDFs
-  function normDoi(s) {{ return (s || "").trim().toLowerCase().replace(/^https?:\\/\\/(dx\\.)?doi\\.org\\//, "").replace(/[.,;\\s]+$/, ""); }}
-  function normTitle(s) {{ return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, ""); }}
-
+  // Match imported entries only on a single DOI hit in the current personal library.
+  function normDoi(s) {{ return (s || "").trim().toLowerCase().replace(/^(https?:\\/\\/(dx\\.)?doi\\.org\\/|doi:\\s*)/, ""); }}
   const allItems = await Zotero.Items.getAll(libraryID, true, false);
   const byDoi = new Map();
-  const byTitle = new Map();
   for (const it of allItems) {{
-    if (!it.isRegularItem()) continue;
+    if (it.deleted || !it.isRegularItem()) continue;
     const d = normDoi(it.getField("DOI"));
-    const t = normTitle(it.getField("title"));
     if (d) {{ if (!byDoi.has(d)) byDoi.set(d, []); byDoi.get(d).push(it); }}
-    if (t.length > 12) {{ if (!byTitle.has(t)) byTitle.set(t, []); byTitle.get(t).push(it); }}
   }}
 
   async function itemHasPdfNamed(item, filename) {{
@@ -510,11 +369,15 @@ async function run() {{
   }}
 
   for (const op of (ACTIONS.file_after_import || [])) {{
-    const candidates = (op.doi && byDoi.get(normDoi(op.doi))) || (op.title && byTitle.get(normTitle(op.title))) || [];
-    if (candidates.length === 0) continue;
+    const candidates = byDoi.get(normDoi(op.doi)) || [];
+    if (candidates.length !== 1) {{
+      log.push("[SKIP] Missing or ambiguous DOI for " + op.bib_key);
+      summary.skipped++;
+      continue;
+    }}
     const targetCol = await ensureCollection(op.target_collection);
     for (const it of candidates) {{
-      if (targetCol && targetCol.id > 0 && !it.getCollections().includes(targetCol.id)) {{
+      if (targetCol && !it.getCollections().includes(targetCol.id)) {{
         log.push((DRY_RUN ? "[DRY] File imported " : "[FILE] ") + it.key + " [" + op.bib_key + "] -> " + op.target_collection);
         summary.filedImportedByBib++;
         if (!DRY_RUN) {{
@@ -522,21 +385,18 @@ async function run() {{
           await it.saveTx();
         }}
       }}
-      if (op.pdf_path && !(await itemHasPdfNamed(it, ""))) {{
-        log.push((DRY_RUN ? "[DRY] Attach PDF to " : "[ATTACH] ") + it.key + " <- " + op.pdf_path);
-        summary.attachedLocalPDFs++;
-        if (!DRY_RUN) {{
-          await Zotero.Attachments.importFromFile({{ file: op.pdf_path, libraryID, parentItemID: it.id }});
-        }}
-      }}
     }}
   }}
 
-  // 6. Attach specific local PDFs (e.g. supplements) to existing Zotero keys
-  for (const op of (ACTIONS.attach_pdfs_to_existing || [])) {{
+  // Attach specific local PDFs (e.g. supplements) to existing Zotero keys
+  if (!ALLOW_PDF_IMPORTS && ((ACTIONS.attach_pdfs_to_existing || []).length ||
+      (ACTIONS.import_standalone_pdfs || []).length)) {{
+    log.push("[SKIP] PDF imports disabled. Review paths separately before enabling.");
+  }}
+  for (const op of (ALLOW_PDF_IMPORTS && ACTIONS.attach_pdfs_to_existing || [])) {{
     const item = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.parent_key);
-    if (!item) continue;
-    const fname = op.pdf_path.split("/").pop();
+    if (!item || item.deleted || !item.isRegularItem()) continue;
+    const fname = op.filename;
     if (await itemHasPdfNamed(item, fname)) continue;
     log.push((DRY_RUN ? "[DRY] Attach PDF " : "[ATTACH] ") + fname + " -> " + op.parent_key);
     summary.attachedLocalPDFs++;
@@ -545,29 +405,24 @@ async function run() {{
     }}
   }}
 
-  // 7. Import standalone local PDFs (not in .bib and not yet in Zotero) into target collections
-  for (const op of (ACTIONS.import_standalone_pdfs || [])) {{
+  // Import standalone local PDFs (not in .bib and not yet in Zotero) into target collections
+  for (const op of (ALLOW_PDF_IMPORTS && ACTIONS.import_standalone_pdfs || [])) {{
     const targetCol = await ensureCollection(op.target_collection);
     log.push((DRY_RUN ? "[DRY] Import standalone PDF " : "[IMPORT-PDF] ") + op.filename + " -> " + op.target_collection);
     summary.importedStandalonePDFs++;
     if (!DRY_RUN) {{
-      const att = await Zotero.Attachments.importFromFile({{
+      await Zotero.Attachments.importFromFile({{
         file: op.pdf_path,
         libraryID,
         collections: targetCol && targetCol.id > 0 ? [targetCol.id] : []
       }});
-      try {{
-        await Zotero.RecognizeDocument.autoRecognizeItems([att]);
-      }} catch (e) {{
-        log.push("[NOTE] Auto-recognize skipped for " + op.filename + ": " + e);
-      }}
     }}
   }}
 
-  // 8. Tag watchlist / candidate items
+  // Tag watchlist / candidate items
   for (const op of (ACTIONS.tag_items || [])) {{
     const item = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.key);
-    if (!item) continue;
+    if (!item || item.deleted || !item.isRegularItem()) continue;
     if (!item.hasTag(op.tag)) {{
       log.push((DRY_RUN ? "[DRY] Tag " : "[TAG] ") + op.key + " += #" + op.tag);
       summary.taggedCandidates++;
@@ -587,7 +442,7 @@ return await run();
 
 def main():
     ap = argparse.ArgumentParser(
-        description="zoya-lit-flow: Audit Zotero library and generate a safe sync bundle."
+        description="zoya-lit-flow: Audit Zotero library and generate a personal-library audit and a reviewable update plan."
     )
     ap.add_argument("--zotero-dir", default=os.path.expanduser("~/Zotero"), help="Zotero data directory (default: ~/Zotero)")
     ap.add_argument("--bib", default="", help="Optional project references.bib to compare against")
@@ -599,14 +454,23 @@ def main():
     ap.add_argument("--out-dir", required=True, help="Output directory for report, bib, and JS updater")
     args = ap.parse_args()
 
-    os.makedirs(args.out_dir, exist_ok=True)
+    for name, path, valid in [
+        ("--rules", args.rules, os.path.isfile), ("--bib", args.bib, os.path.isfile),
+        ("--pdf-root", args.pdf_root, os.path.isdir),
+    ]:
+        if path and not valid(path):
+            ap.error(f"{name} does not exist or is the wrong type")
+    if os.path.lexists(args.out_dir):
+        ap.error("Choose a new --out-dir. Existing outputs will not be replaced.")
     rules = {}
-    if args.rules and os.path.exists(args.rules):
+    if args.rules:
         with open(args.rules, "r", encoding="utf-8") as f:
             rules = json.load(f)
 
-    items, col_key_by_path = read_zotero_snapshot(args.zotero_dir, hash_pdfs=bool(args.pdf_root))
-    bib_entries = parse_bib(args.bib) if args.bib and os.path.exists(args.bib) else []
+    bib_entries = parse_bib(args.bib) if args.bib else []
+    if args.bib and not bib_entries:
+        ap.error("No BibTeX entries found; check the project export.")
+    items, _ = read_zotero_snapshot(args.zotero_dir, hash_pdfs=bool(args.pdf_root))
 
     doi_map = defaultdict(list)
     title_map = defaultdict(list)
@@ -617,7 +481,7 @@ def main():
         if d:
             doi_map[d].append(v)
         nt = norm_title(v["fields"].get("title"))
-        if len(nt) > 15:
+        if nt:
             title_map[nt].append(v)
         for p in v["pdfs"]:
             if p["md5"]:
@@ -637,25 +501,20 @@ def main():
             for c in it["cols"]
         )
 
-    # 0. Optional --pdf-root scan (local folder as latest ground truth)
+    # 0. Scan a local PDF folder. Filenames and citekey prefixes are hints only.
     pdf_root_records = []
-    pdf_by_bibkey = {}
     pdf_missing_from_zotero = []
     pdf_diff_folder = []
     pdf_outside_root = []
-    pdf_root_matched_zkeys = set()
+    pdf_review = []
     attach_pdfs_to_existing = []
     import_standalone_pdfs = []
 
     bib_by_key = {b["key"].lower(): b for b in bib_entries}
-    if args.pdf_root and os.path.isdir(args.pdf_root):
-        pdf_root_records = scan_pdf_root(args.pdf_root)
-        # Index local PDFs by leading bibkey token (e.g. aletras1999_Aletras_1999_...pdf)
-        for rec in pdf_root_records:
-            prefix = rec["filename"].split("_", 1)[0].lower()
-            if prefix in bib_by_key and "supplement" not in rec["filename"].lower():
-                pdf_by_bibkey[prefix] = rec
-
+    if len(bib_by_key) < len(bib_entries):
+        ap.error("Citekeys differ only by case. Resolve them before filename matching.")
+    if args.pdf_root:
+        pdf_root_records = scan_pdf_root(os.path.abspath(args.pdf_root))
         # Also detect root duplicates (PDF at (root) whose MD5 already exists in a numbered subfolder)
         sub_md5s = {r["md5"] for r in pdf_root_records if r["folder"] != "(root)"}
 
@@ -664,37 +523,30 @@ def main():
             if rec["folder"] == "(root)" and rec["md5"] in sub_md5s:
                 rec["status"] = "root_dup_in_subfolder"
                 continue
-            matches = []
-            if rec["md5"] in z_by_md5:
-                matches.extend(z_by_md5[rec["md5"]])
-            if rec["filename"].lower() in z_by_fname:
-                matches.extend(z_by_fname[rec["filename"].lower()])
-            # Check explicit filename rule override (e.g. root PDFs mapped to a bib_key or zotero key)
+            matches = list({z["key"]: z for z in z_by_md5.get(rec["md5"], [])}.values())
             fn_override = rules.get("by_pdf_filename", {}).get(rec["filename"], {})
+            if fn_override.get("zotero_key") and fn_override.get("attach_to_key"):
+                ap.error("Choose one PDF rule: zotero_key or attach_to_key.")
+            explicit = fn_override.get("zotero_key") or fn_override.get("attach_to_key")
+            if explicit and not any(v["key"] == explicit for v in items.values()):
+                ap.error("PDF rule does not identify an existing personal-library item.")
             if not matches and fn_override.get("zotero_key"):
-                for v in items.values():
-                    if v["key"] == fn_override["zotero_key"]:
-                        matches.append(v)
-            # Fallback: if leading filename token matches a bib_key in references.bib,
-            # check whether that bib entry is already in Zotero by DOI or normalized title
-            if not matches:
-                prefix = rec["filename"].split("_", 1)[0].lower()
-                if prefix in bib_by_key and "supplement" not in rec["filename"].lower():
-                    be = bib_by_key[prefix]
-                    if be["doi"] and be["doi"] in doi_map:
-                        matches.extend(doi_map[be["doi"]])
-                    bnt = norm_title(be["title"])
-                    if len(bnt) > 15 and bnt in title_map:
-                        matches.extend(title_map[bnt])
-            matches = list({z["key"]: z for z in matches}.values())
+                matches = [v for v in items.values() if v["key"] == explicit]
+            stem = os.path.splitext(rec["filename"])[0].lower()
+            by_key = stem in bib_by_key or any(stem.startswith(k + "_") for k in bib_by_key)
+            by_name = z_by_fname.get(rec["filename"].lower())
+            if len(matches) > 1 or (matches and explicit and matches[0]["key"] != explicit) or (
+                not matches and not explicit and (by_name or by_key)
+            ):
+                rec["status"] = "manual_review"
+                pdf_review.append(rec["filename"])
+                continue
 
             expected_col = (
                 fn_override.get("collection")
                 or (f"{root_prefix}/{rec['folder']}" if rec["folder"] != "(root)" else default_fallback_col)
             )
             if matches:
-                for m in matches:
-                    pdf_root_matched_zkeys.add(m["key"])
                 all_cols = [c for m in matches for c in m["cols"]]
                 if expected_col in all_cols:
                     rec["status"] = "matched_same_folder"
@@ -710,7 +562,7 @@ def main():
                 rec["override"] = fn_override
                 pdf_missing_from_zotero.append(rec)
 
-    # 1. Duplicate DOI & title-only groups (+ preprint upgrades)
+    # 1. Duplicate DOI & title-only groups (+ possible preprint upgrades)
     dup_doi_groups = []
     seen_keysets = set()
     for d, grp in sorted(doi_map.items()):
@@ -721,7 +573,7 @@ def main():
     preprint_upgrades = []
     dup_title_only = []
     for nt, grp in sorted(title_map.items()):
-        if len(grp) > 1:
+        if len(nt) > 15 and len(grp) > 1:
             kset = frozenset(x["key"] for x in grp)
             if any(kset <= s or s <= kset for s in seen_keysets):
                 continue
@@ -735,7 +587,7 @@ def main():
     inbox_items = [
         v for v in items.values() if args.inbox_collection and args.inbox_collection in v["cols"]
     ]
-    inbox_clean_dups = []
+    inbox_candidates = []
     inbox_to_move = []
     inbox_seen_self = set()
 
@@ -746,12 +598,13 @@ def main():
         if d:
             matches.extend(doi_map.get(d, []))
         if len(nt) > 15:
-            matches.extend(title_map.get(nt, []))
+            matches.extend(x for x in title_map.get(nt, [])
+                           if not d or not x["fields"].get("DOI") or norm_doi(x["fields"]["DOI"]) == d)
         others = [x for x in {x["key"]: x for x in matches}.values() if x["key"] != v["key"]]
         formal_others = [x for x in others if in_formal_root(x)]
         if formal_others:
             kept = sorted(formal_others, key=lambda x: (-x["ann_count"], -int(x["has_pdf"]), x["dateAdded"]))[0]
-            inbox_clean_dups.append(
+            inbox_candidates.append(
                 {
                     "key": v["key"],
                     "title": v["fields"].get("title", ""),
@@ -767,7 +620,7 @@ def main():
             group_sorted = sorted([v] + inbox_others, key=lambda x: (-x["ann_count"], -int(x["has_pdf"]), x["dateAdded"]))
             keeper = group_sorted[0]
             if v["key"] != keeper["key"]:
-                inbox_clean_dups.append(
+                inbox_candidates.append(
                     {
                         "key": v["key"],
                         "title": v["fields"].get("title", ""),
@@ -789,6 +642,7 @@ def main():
             v["key"],
             rules,
             args.inbox_collection,
+            key_type="zotero",
         )
         inbox_to_move.append(
             {
@@ -800,41 +654,32 @@ def main():
             }
         )
 
-    # 3. Compare references.bib against Zotero (honoring --pdf-root folder placement if matched!)
+    # 3. Compare project references against the personal library.
     bib_in_root = []
     bib_only_outside = []
     bib_missing = []
-    bib_by_nt = {norm_title(b["title"]): b for b in bib_entries if len(norm_title(b["title"])) > 15}
-    attached_pdf_paths = set()
+    bib_review = []
+    bib_by_nt = defaultdict(set)
+    for be in bib_entries:
+        if be["doi"] and len(norm_title(be["title"])) > 15:
+            bib_by_nt[norm_title(be["title"])].add(be["doi"])
 
     for b in bib_entries:
         nt = norm_title(b["title"])
-        matches = []
-        if b["doi"] and b["doi"] in doi_map:
-            matches.extend(doi_map[b["doi"]])
-        if len(nt) > 15 and nt in title_map:
-            matches.extend(title_map[nt])
-        matches = list({x["key"]: x for x in matches}.values())
-
-        # Prefer local pdf-root folder if this bib_key has a classified PDF in --pdf-root
-        local_pdf = pdf_by_bibkey.get(b["key"].lower())
-        pdf_col = (
-            f"{root_prefix}/{local_pdf['folder']}"
-            if local_pdf and local_pdf["folder"] != "(root)"
-            else ""
-        )
+        matches = doi_map.get(b["doi"], []) if b["doi"] else []
+        # Same title / different DOI can be a preprint, correction, or different paper.
+        if len(matches) > 1 or (not matches and nt in title_map):
+            bib_review.append(b["key"])
+            continue
 
         if not matches:
-            target_col = pdf_col or classify_item(b["title"], b["venue"], b["type"], b["key"], rules, default_fallback_col)
-            pdf_path = local_pdf["path"] if local_pdf else ""
-            if pdf_path:
-                attached_pdf_paths.add(pdf_path)
-            bib_missing.append({**b, "target_collection": target_col, "pdf_path": pdf_path})
+            target_col = classify_item(b["title"], b["venue"], b["type"], b["key"], rules, default_fallback_col)
+            bib_missing.append({**b, "target_collection": target_col})
         elif any(in_root(x) for x in matches):
             bib_in_root.append(b)
         else:
             best = sorted(matches, key=lambda x: (-int(x["has_pdf"]), -x["ann_count"], x["dateAdded"]))[0]
-            target_col = pdf_col or classify_item(b["title"], b["venue"], b["type"], b["key"], rules, default_fallback_col)
+            target_col = classify_item(b["title"], b["venue"], b["type"], b["key"], rules, default_fallback_col)
             bib_only_outside.append(
                 {
                     "bib_key": b["key"],
@@ -848,10 +693,8 @@ def main():
                 }
             )
 
-    # Handle remaining --pdf-root PDFs missing from Zotero that weren't covered by references.bib
+    # Attach only if a parent was specified explicitly. Other imports require a separate switch.
     for rec in pdf_missing_from_zotero:
-        if rec["path"] in attached_pdf_paths:
-            continue
         ov = rec.get("override", {})
         if ov.get("attach_to_key"):
             attach_pdfs_to_existing.append(
@@ -876,13 +719,10 @@ def main():
     for v in items.values():
         if in_root(v) and not v["fields"].get("DOI"):
             nt = norm_title(v["fields"].get("title"))
-            bm = bib_by_nt.get(nt)
-            zot_dup_doi = ""
-            for dup in title_map.get(nt, []):
-                if dup["key"] != v["key"] and dup["fields"].get("DOI"):
-                    zot_dup_doi = dup["fields"]["DOI"]
-                    break
-            found_doi = (bm["doi"] if bm and bm["doi"] else "") or zot_dup_doi
+            candidates = set(bib_by_nt.get(nt, ()))
+            candidates.update(norm_doi(dup["fields"]["DOI"]) for dup in title_map.get(nt, [])
+                              if len(nt) > 15 and dup["fields"].get("DOI"))
+            found_doi = next(iter(candidates)) if len(candidates) == 1 else ""
             rec = {
                 "key": v["key"],
                 "title": v["fields"].get("title", ""),
@@ -910,6 +750,7 @@ def main():
                         v["key"],
                         rules,
                         default_fallback_col,
+                        key_type="zotero",
                     )
                     watchlist_candidates.append(
                         {
@@ -922,7 +763,7 @@ def main():
                         }
                     )
 
-    # 6. Missing PDFs across entire library
+    # 6. Personal-library items without a PDF attachment record
     missing_pdfs = [
         {
             "key": v["key"],
@@ -937,21 +778,17 @@ def main():
     ]
 
     # Build JS actions payload
-    ensure_cols = set()
     link_ops = []
     link_seen = set()
     file_after_import = []
     tag_ops = []
 
-    def add_link(key, target_col, reason, remove_from=""):
-        sig = (key, target_col, remove_from)
+    def add_link(key, target_col, reason):
+        sig = (key, target_col)
         if sig in link_seen:
             return
         link_seen.add(sig)
-        ensure_cols.add(target_col)
         op = {"key": key, "target_collection": target_col, "reason": reason}
-        if remove_from:
-            op["remove_from_collection"] = remove_from
         link_ops.append(op)
 
     for x in inbox_to_move:
@@ -960,10 +797,9 @@ def main():
                 x["key"],
                 x["target_collection"],
                 f"triage from {args.inbox_collection}: {x['title'][:45]}",
-                remove_from=args.inbox_collection,
             )
 
-    # Move/link items whose folder in --pdf-root differs from Zotero
+    # Add memberships for items whose folder in --pdf-root differs from Zotero
     for rec, ms, exp_col in pdf_diff_folder:
         for m in ms:
             cur_wcols = [c for c in m["cols"] if c.startswith(root_prefix + "/")]
@@ -972,7 +808,6 @@ def main():
                     m["key"],
                     exp_col,
                     f"align with pdf-root [{rec['folder']}]",
-                    remove_from=cur_wcols[0],
                 )
 
     for rec, ms, exp_col in pdf_outside_root:
@@ -982,43 +817,24 @@ def main():
     for x in bib_only_outside:
         add_link(x["zotero_key"], x["target_collection"], f"cited in bib [{x['bib_key']}]")
 
-    for up in preprint_upgrades:
-        pre_cols = [c for c in up["preprint"]["cols"] if c.startswith(root_prefix + "/")]
-        if pre_cols:
-            add_link(
-                up["published"]["key"],
-                pre_cols[0],
-                f"published version of preprint {up['preprint']['key']}",
-            )
-            tag_ops.append({"key": up["preprint"]["key"], "tag": "superseded_preprint"})
-            tag_ops.append({"key": up["published"]["key"], "tag": "published_upgrade"})
-
+    # Preprint upgrades need manual review, not automatic tagging.
     for b in bib_missing:
-        ensure_cols.add(b["target_collection"])
+        if not b["doi"]:
+            continue
         entry_op = {
             "bib_key": b["key"],
             "doi": b["doi"],
             "title": b["title"],
             "target_collection": b["target_collection"],
         }
-        if b.get("pdf_path"):
-            entry_op["pdf_path"] = b["pdf_path"]
         file_after_import.append(entry_op)
-
-    for op in import_standalone_pdfs:
-        ensure_cols.add(op["target_collection"])
 
     for w in watchlist_candidates:
         if not any(x["zotero_key"] == w["key"] for x in bib_only_outside):
-            tag_ops.append({"key": w["key"], "tag": "watchlist_unfiled_2026"})
+            tag_ops.append({"key": w["key"], "tag": "watchlist_unfiled"})
 
     js_actions = {
         "inbox_collection": args.inbox_collection,
-        "ensure_collections": sorted(ensure_cols),
-        "backfill_dois": [
-            {"key": x["key"], "doi": x["doi"], "title": x["title"]} for x in backfill_dois
-        ],
-        "clean_inbox_duplicates": inbox_clean_dups,
         "link_to_collection": link_ops,
         "file_after_import": file_after_import,
         "attach_pdfs_to_existing": attach_pdfs_to_existing,
@@ -1026,14 +842,14 @@ def main():
         "tag_items": tag_ops,
     }
 
+    # The snapshot, paths and candidate tables belong outside version control.
+    os.makedirs(args.out_dir, mode=0o700, exist_ok=False)
     # Write 01_missing_from_zotero.bib
     bib_out = os.path.join(args.out_dir, "01_missing_from_zotero.bib")
     with open(bib_out, "w", encoding="utf-8") as f:
         f.write(f"% Generated by zoya-lit-flow ({datetime.now().strftime('%Y-%m-%d %H:%M')}) - {len(bib_missing)} entries missing from Zotero\n\n")
         for b in bib_missing:
             f.write(f"% Suggested Zotero collection: {b['target_collection']}\n")
-            if b.get("pdf_path"):
-                f.write(f"% Local PDF ready to auto-attach: {b['pdf_path']}\n")
             f.write(b["raw"] + "\n\n")
 
     # Write 02_zotero_update.js
@@ -1046,7 +862,10 @@ def main():
     with open(csv_out, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["key", "year", "title", "doi", "cols", "in_root"])
         w.writeheader()
-        w.writerows(missing_pdfs)
+        # Preserve unaltered machine-readable data in JSON, not spreadsheet formulas in CSV.
+        for row in missing_pdfs:
+            w.writerow({k: "'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
+                        else v for k, v in row.items()})
 
     # Write audit_data.json
     json_out = os.path.join(args.out_dir, "audit_data.json")
@@ -1068,13 +887,17 @@ def main():
                     "dup_title_only_groups": len(dup_title_only),
                     "preprint_upgrades": len(preprint_upgrades),
                     "inbox_total": len(inbox_items),
-                    "inbox_clean_dups": len(inbox_clean_dups),
+                    "inbox_duplicate_candidates": len(inbox_candidates),
+                    "pdf_manual_review": len(pdf_review),
+                    "bib_manual_review": len(bib_review),
                     "inbox_to_move": len(inbox_to_move),
                     "missing_pdfs": len(missing_pdfs),
                     "root_missing_doi": len(root_missing_doi),
                     "watchlist_not_in_root": len(watchlist_candidates),
                 },
                 "actions": js_actions,
+                "manual_review": {"pdf_filenames": pdf_review, "bib_keys": bib_review,
+                                  "inbox_candidates": inbox_candidates, "doi_suggestions": backfill_dois},
                 "watchlist_candidates": watchlist_candidates,
                 "missing_pdfs": missing_pdfs,
             },
@@ -1090,7 +913,7 @@ def main():
         f"",
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}",
         f"- Zotero 数据目录：`{args.zotero_dir}`",
-        f"- 本地最新 PDF 目录：`{args.pdf_root or '未指定'}`",
+        f"- 本地项目 PDF 目录：`{args.pdf_root or '未指定'}`",
         f"- 对比 BibTeX：`{args.bib or '未指定'}`",
         f"- 目标主目录：`{args.root_collection}`（收件箱：`{args.inbox_collection or '未指定'}`）",
         f"",
@@ -1098,7 +921,8 @@ def main():
         f"",
         f"| 指标 | 数量 | 说明 |",
         f"|---|---:|---|",
-        f"| Zotero 有效文献总数 | {len(items)} | 未删除常规条目 |",
+        f"| 个人库有效文献总数 | {len(items)} | 未删除常规条目 |",
+        f"| 需人工核验 | {len(bib_review)} 条书目、{len(pdf_review)} 个 PDF | 标题、文件名或多重命中不足以确定归属；见下文 |",
     ]
     if args.pdf_root:
         lines.append(
@@ -1110,38 +934,36 @@ def main():
         )
     lines += [
         f"| 重复 DOI 组 | {len(dup_doi_groups)} | 含跨文件夹副本与收件箱副本 |",
-        f"| 预印本 → 正式版可升级 | {len(preprint_upgrades)} | `{root_prefix}/*` 存预印本，库内已有正式期刊/会议版 |",
-        f"| 收件箱待核对 | {len(inbox_items)} | 其中 **{len(inbox_clean_dups)}** 篇为零批注重复副本，**{len(inbox_to_move)}** 篇待归类 |",
-        f"| `{root_prefix}/*` 缺 DOI | {len(root_missing_doi)} | 可自动回填 DOI：**{len(backfill_dois)}** 篇 |",
-        f"| 全库缺 PDF | {len(missing_pdfs)} | 详见 `missing_pdfs.csv` |",
+        f"| 预印本 → 正式版候选 | {len(preprint_upgrades)} | `{root_prefix}/*` 存预印本，另有非预印本 DOI（待核） |",
+        f"| 收件箱待核对 | {len(inbox_items)} | 其中 **{len(inbox_candidates)}** 条为可能重复项（含有批注或笔记的条目），**{len(inbox_to_move)}** 篇待归类 |",
+        f"| `{root_prefix}/*` 缺 DOI | {len(root_missing_doi)} | 供核验的 DOI 候选：**{len(backfill_dois)}** 篇 |",
+        f"| 个人库缺 PDF 附件记录 | {len(missing_pdfs)} | 详见 `missing_pdfs.csv` |",
     ]
     if args.watchlist_collection:
         lines.append(
-            f"| Watchlist 未入 `{root_prefix}/*` | {len(watchlist_candidates)} | 已打 `#watchlist_unfiled_2026` 标签 |"
+            f"| Watchlist 未入 `{root_prefix}/*` | {len(watchlist_candidates)} | 候选标签 #watchlist_unfiled（未执行） |"
         )
+
+    if bib_review or pdf_review:
+        lines += ["", "### 待核对（不按这些匹配执行导入或改动）",
+                  "书目：" + "；".join(bib_review), "文件：" + "；".join(pdf_review)]
 
     if args.pdf_root:
         lines += [
             f"",
-            f"## 2. 本地最新 PDF 目录 ↔ Zotero 差异清单",
+            f"## 2. 本地项目 PDF 目录 ↔ Zotero 差异清单",
             f"",
-            f"### 2.1 本地最新目录已有、但 Zotero 完全缺失的 PDF（{len(pdf_missing_from_zotero)} 个）",
+            f"### 2.1 本地目录已有、但 未在个人库匹配的 PDF（{len(pdf_missing_from_zotero)} 个）",
             f"",
             f"| 本地目录 | 文件名 | Zotero 同步方式 | 目标目录 |",
             f"|---|---|---|---|",
         ]
         for rec in pdf_missing_from_zotero:
-            if rec["path"] in attached_pdf_paths:
-                how = "随 `.bib` 导入后自动挂接 PDF"
-                tcol = next(
-                    (b["target_collection"] for b in bib_missing if b.get("pdf_path") == rec["path"]),
-                    rec["expected_col"],
-                )
-            elif rec.get("override", {}).get("attach_to_key"):
-                how = f"作为附件挂接到 `{rec['override']['attach_to_key']}`"
+            if rec.get("override", {}).get("attach_to_key"):
+                how = f"可选挂接到 `{rec['override']['attach_to_key']}`"
                 tcol = rec["expected_col"]
             else:
-                how = "脚本直接导入 PDF 并自动识别元数据"
+                how = "独立导入候选（默认关闭）"
                 tcol = rec["expected_col"]
             lines.append(f"| `{rec['folder']}` | `{rec['filename']}` | {how} | `{tcol}` |")
 
@@ -1162,13 +984,13 @@ def main():
         f"",
         f"## 3. 收件箱 `{args.inbox_collection or 'N/A'}` 清理方案（共 {len(inbox_items)} 篇）",
         f"",
-        f"### 3.1 可直接移入回收站的零批注重复副本（{len(inbox_clean_dups)} 篇）",
+        f"### 3.1 需人工核验的可能重复项，脚本不删除（{len(inbox_candidates)} 篇）",
         f"",
-        f"| 待清理 Key | 保留 Key | 保留所在目录 | 批注数 | 标题 |",
+        f"| 候选 Key | 对照 Key | 对照所在目录 | 批注 / 笔记 | 标题 |",
         f"|---|---|---|---:|---|",
     ]
-    for x in inbox_clean_dups:
-        lines.append(f"| `{x['key']}` | `{x['kept_key']}` | `{x['kept_col']}` | {x['ann_count']} | {x['title'][:70]} |")
+    for x in inbox_candidates:
+        lines.append(f"| `{x['key']}` | `{x['kept_key']}` | `{x['kept_col']}` | {x['ann_count']} / {x['note_count']} | {x['title'][:70]} |")
 
     lines += [
         f"",
@@ -1182,7 +1004,7 @@ def main():
 
     lines += [
         f"",
-        f"## 4. 预印本 → 正式发表版升级清单（{len(preprint_upgrades)} 组）",
+        f"## 4. 预印本 → 正式发表版候选（同标题，需核对）（{len(preprint_upgrades)} 组）",
         f"",
         f"| 预印本 Key (原目录) | 预印本 DOI | 正式版 Key | 正式版 DOI | 标题 |",
         f"|---|---|---|---|---|",
@@ -1209,13 +1031,13 @@ def main():
 
     lines += [
         f"",
-        f"### 5.2 Zotero 完全缺失、已导出到 `01_missing_from_zotero.bib`（{len(bib_missing)} 篇）",
+        f"### 5.2 未在个人库匹配、已导出到 `01_missing_from_zotero.bib`（{len(bib_missing)} 篇）",
         f"",
-        f"| BibTeX Key | 类型 | DOI | 目标目录 | 本地 PDF 自动挂接 | 标题 |",
+        f"| BibTeX Key | 类型 | DOI | 目标目录 | 本地 PDF 关联 | 标题 |",
         f"|---|---|---|---|---|---|",
     ]
     for b in bib_missing:
-        has_local = "✅ 自动挂接" if b.get("pdf_path") else "无本地 PDF"
+        has_local = "另核"
         lines.append(
             f"| `{b['key']}` | `{b['type']}` | `{b['doi']}` | `{b['target_collection']}` | {has_local} | {b['title'][:60]} |"
         )
@@ -1224,7 +1046,7 @@ def main():
         f"",
         f"## 6. `{root_prefix}/*` 缺 DOI 回填清单（{len(root_missing_doi)} 篇）",
         f"",
-        f"| Key | 所在目录 | 批注数 | 自动匹配 DOI | 标题 |",
+        f"| Key | 所在目录 | 批注数 | 候选 DOI | 标题 |",
         f"|---|---|---:|---|---|",
     ]
     for x in root_missing_doi:
@@ -1245,15 +1067,15 @@ def main():
                 f"| `{w['key']}` | {w['year']} | {'有' if w['has_pdf'] else '缺'} | `{w['suggested_collection']}` | {w['title'][:70]} |"
             )
 
+
     lines += [
-        f"",
-        f"## 8. 安全执行更新的 3 个步骤",
-        f"",
-        f"1. **启用插件**（只需一次）：在 Zotero 打开 `工具 → 插件`，启用 **Better BibTeX**（如已安装），按需启用 **Zotero MCP Plugin**。",
-        f"2. **导入缺失条目**：在 Zotero 点击 `文件 → 导入`，选择 `01_missing_from_zotero.bib`（导入时**取消勾选**“将导入的文件放入新分类”）。",
-        f"3. **一键归类、挂接本地 PDF、补 DOI 与清理重复**：在 Zotero 点击 `工具 → 开发者 → Run JavaScript`，粘贴 `02_zotero_update.js`：",
-        f"   - 保持 `DRY_RUN = true` 点 **Run** 预览所有变更；",
-        f"   - 确认无误后改成 `DRY_RUN = false` 再点 **Run**，通过 Zotero 官方事务 API 安全落库并云同步。",
+        "",
+        "## 8. 人工确认后再操作",
+        "",
+        "1. 本报告仅针对 Zotero 个人库。核对同标题、重复项、附件内容和 DOI 建议。脚本不删条目、不移除原分类、不补写 DOI。",
+        "2. 如需导入缺失书目，先检查 BibTeX 原文及 file 字段，备份后在 Zotero 手动导入。无 DOI 的条目需手动归类。",
+        "3. 使用 Zotero 的 Run JavaScript 预览生成脚本。DRY_RUN=true 不写入；附件导入另需 ALLOW_PDF_IMPORTS=true。务必先预览同一设置，再决定是否执行。",
+        "   变更按条保存，可能部分完成。不要重复使用旧计划；执行后重新审计。云同步可能向其他设备传播变更。",
     ]
 
     with open(md_out, "w", encoding="utf-8") as f:
@@ -1263,4 +1085,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, sqlite3.Error, ValueError, re.error) as exc:
+        sys.exit(f"Audit stopped: {exc}. Check input files and Zotero schema; do not apply partial outputs.")
