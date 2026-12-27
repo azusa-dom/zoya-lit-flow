@@ -31,6 +31,11 @@ def norm_title(s: str) -> str:
     return "".join(c for c in s.lower() if c.isalnum())
 
 
+def distinctive(title_key: str) -> bool:
+    """Long enough to compare on the title alone; a Chinese character counts for more than a letter."""
+    return len(title_key) > (7 if re.search(r"[\u3400-\u9fff]", title_key) else 15)
+
+
 def is_preprint_doi(doi: str) -> bool:
     d = norm_doi(doi)
     return any(
@@ -55,7 +60,7 @@ def read_zotero_snapshot(zotero_dir: str, hash_pdfs: bool = False):
 
     def progress(status, remaining, total):
         if time.monotonic() > deadline:
-            raise TimeoutError("Snapshot timed out. Close Zotero and retry.")
+            raise TimeoutError("the snapshot timed out; quit Zotero and retry")
 
     # A private temporary SQLite DB; backup includes committed WAL frames.
     with closing(sqlite3.connect("")) as conn:
@@ -348,7 +353,7 @@ async function run() {{
   }}
 
   // Match imported entries only on a single DOI hit in the current personal library.
-  function normDoi(s) {{ return (s || "").trim().toLowerCase().replace(/^(https?:\\/\\/(dx\\.)?doi\\.org\\/|doi:\\s*)/, ""); }}
+  function normDoi(s) {{ return (s || "").trim().toLowerCase().replace(/^(https?:\\/\\/(dx\\.)?doi\\.org\\/|doi:\\s*)/, "").replace(/[.,;\\s]+$/, ""); }}
   const allItems = await Zotero.Items.getAll(libraryID, true, false);
   const byDoi = new Map();
   for (const it of allItems) {{
@@ -444,22 +449,24 @@ def main():
     ap = argparse.ArgumentParser(
         description="zoya-lit-flow: Audit Zotero library and generate a personal-library audit and a reviewable update plan."
     )
-    ap.add_argument("--zotero-dir", default=os.path.expanduser("~/Zotero"), help="Zotero data directory (default: ~/Zotero)")
-    ap.add_argument("--bib", default="", help="Optional project references.bib to compare against")
-    ap.add_argument("--pdf-root", default="", help="Optional authoritative local PDF folder (with 00_..99_ subfolders) to sync into Zotero")
+    ap.add_argument("--zotero-dir", type=os.path.expanduser, default=os.path.expanduser("~/Zotero"), help="Zotero data directory (default: ~/Zotero)")
+    ap.add_argument("--bib", type=os.path.expanduser, default="", help="Optional project references.bib to compare against")
+    ap.add_argument("--pdf-root", type=os.path.expanduser, default="", help="Optional authoritative local PDF folder (with 00_..99_ subfolders) to sync into Zotero")
     ap.add_argument("--root-collection", default="文献", help="Primary review root collection prefix (default: 文献)")
     ap.add_argument("--inbox-collection", default="", help="Optional inbox/triage collection path (e.g. 文献/00_待核对)")
     ap.add_argument("--watchlist-collection", default="", help="Optional watchlist collection path to scan for unfiled candidates")
-    ap.add_argument("--rules", default="", help="Optional JSON classification rules file")
-    ap.add_argument("--out-dir", required=True, help="Output directory for report, bib, and JS updater")
+    ap.add_argument("--rules", type=os.path.expanduser, default="", help="Optional JSON classification rules file")
+    ap.add_argument("--out-dir", type=os.path.expanduser, required=True, help="New directory for the report, bib and JS plan")
     args = ap.parse_args()
 
+    # A mistyped path must stop here: skipping it would report "0 missing"
     for name, path, valid in [
+        ("--zotero-dir", os.path.join(args.zotero_dir, "zotero.sqlite"), os.path.isfile),
         ("--rules", args.rules, os.path.isfile), ("--bib", args.bib, os.path.isfile),
         ("--pdf-root", args.pdf_root, os.path.isdir),
     ]:
         if path and not valid(path):
-            ap.error(f"{name} does not exist or is the wrong type")
+            ap.error(f"{name}: not found: {path}")
     if os.path.lexists(args.out_dir):
         ap.error("Choose a new --out-dir. Existing outputs will not be replaced.")
     rules = {}
@@ -470,7 +477,14 @@ def main():
     bib_entries = parse_bib(args.bib) if args.bib else []
     if args.bib and not bib_entries:
         ap.error("No BibTeX entries found; check the project export.")
-    items, _ = read_zotero_snapshot(args.zotero_dir, hash_pdfs=bool(args.pdf_root))
+    items, col_key_by_path = read_zotero_snapshot(args.zotero_dir, hash_pdfs=bool(args.pdf_root))
+    if args.root_collection not in col_key_by_path:
+        tops = ", ".join(sorted(c for c in col_key_by_path if "/" not in c)) or "none"
+        print(
+            f'Warning: Zotero has no collection "{args.root_collection}", so every item counts as outside it. '
+            f"Set --root-collection. Top-level collections: {tops}",
+            file=sys.stderr,
+        )
 
     doi_map = defaultdict(list)
     title_map = defaultdict(list)
@@ -573,7 +587,7 @@ def main():
     preprint_upgrades = []
     dup_title_only = []
     for nt, grp in sorted(title_map.items()):
-        if len(nt) > 15 and len(grp) > 1:
+        if distinctive(nt) and len(grp) > 1:
             kset = frozenset(x["key"] for x in grp)
             if any(kset <= s or s <= kset for s in seen_keysets):
                 continue
@@ -597,7 +611,7 @@ def main():
         matches = []
         if d:
             matches.extend(doi_map.get(d, []))
-        if len(nt) > 15:
+        if distinctive(nt):
             matches.extend(x for x in title_map.get(nt, [])
                            if not d or not x["fields"].get("DOI") or norm_doi(x["fields"]["DOI"]) == d)
         others = [x for x in {x["key"]: x for x in matches}.values() if x["key"] != v["key"]]
@@ -610,7 +624,11 @@ def main():
                     "title": v["fields"].get("title", ""),
                     "ann_count": v["ann_count"],
                     "note_count": v["note_count"],
+                    "has_pdf": v["has_pdf"],
                     "kept_key": kept["key"],
+                    "kept_ann_count": kept["ann_count"],
+                    "kept_note_count": kept["note_count"],
+                    "kept_has_pdf": kept["has_pdf"],
                     "kept_col": [c for c in kept["cols"] if c.startswith(root_prefix + "/")][0],
                 }
             )
@@ -626,7 +644,11 @@ def main():
                         "title": v["fields"].get("title", ""),
                         "ann_count": v["ann_count"],
                         "note_count": v["note_count"],
+                        "has_pdf": v["has_pdf"],
                         "kept_key": keeper["key"],
+                        "kept_ann_count": keeper["ann_count"],
+                        "kept_note_count": keeper["note_count"],
+                        "kept_has_pdf": keeper["has_pdf"],
                         "kept_col": args.inbox_collection,
                     }
                 )
@@ -661,7 +683,7 @@ def main():
     bib_review = []
     bib_by_nt = defaultdict(set)
     for be in bib_entries:
-        if be["doi"] and len(norm_title(be["title"])) > 15:
+        if be["doi"] and distinctive(norm_title(be["title"])):
             bib_by_nt[norm_title(be["title"])].add(be["doi"])
 
     for b in bib_entries:
@@ -721,7 +743,7 @@ def main():
             nt = norm_title(v["fields"].get("title"))
             candidates = set(bib_by_nt.get(nt, ()))
             candidates.update(norm_doi(dup["fields"]["DOI"]) for dup in title_map.get(nt, [])
-                              if len(nt) > 15 and dup["fields"].get("DOI"))
+                              if distinctive(nt) and dup["fields"].get("DOI"))
             found_doi = next(iter(candidates)) if len(candidates) == 1 else ""
             rec = {
                 "key": v["key"],
@@ -741,7 +763,7 @@ def main():
             if args.watchlist_collection in v["cols"]:
                 d = norm_doi(v["fields"].get("DOI"))
                 nt = norm_title(v["fields"].get("title"))
-                copies = (doi_map.get(d, []) if d else []) + (title_map.get(nt, []) if len(nt) > 15 else [])
+                copies = (doi_map.get(d, []) if d else []) + (title_map.get(nt, []) if distinctive(nt) else [])
                 if not any(in_root(x) for x in copies):
                     target_col = classify_item(
                         v["fields"].get("title", ""),
@@ -945,15 +967,20 @@ def main():
         )
 
     if bib_review or pdf_review:
-        lines += ["", "### 待核对（不按这些匹配执行导入或改动）",
-                  "书目：" + "；".join(bib_review), "文件：" + "；".join(pdf_review)]
+        dois = {b["key"]: b["doi"] for b in bib_entries}
+        lines += ["", "### 待核对（不按这些匹配执行导入或改动）", ""]
+        lines += [
+            f"- 书目 `{k}`：" + (f"{len(doi_map[dois[k]])} 条记录共用这个 DOI" if dois[k] in doi_map else "只有题名对得上")
+            for k in bib_review
+        ]
+        lines += [f"- 文件 `{name}`：内容不能唯一对应到一条记录" for name in pdf_review]
 
     if args.pdf_root:
         lines += [
             f"",
             f"## 2. 本地项目 PDF 目录 ↔ Zotero 差异清单",
             f"",
-            f"### 2.1 本地目录已有、但 未在个人库匹配的 PDF（{len(pdf_missing_from_zotero)} 个）",
+            f"### 2.1 本地目录已有、但未在个人库匹配的 PDF（{len(pdf_missing_from_zotero)} 个）",
             f"",
             f"| 本地目录 | 文件名 | Zotero 同步方式 | 目标目录 |",
             f"|---|---|---|---|",
@@ -986,11 +1013,15 @@ def main():
         f"",
         f"### 3.1 需人工核验的可能重复项，脚本不删除（{len(inbox_candidates)} 篇）",
         f"",
-        f"| 候选 Key | 对照 Key | 对照所在目录 | 批注 / 笔记 | 标题 |",
-        f"|---|---|---|---:|---|",
+        f"每一格依次是：批注数 / 笔记数 / 有没有 PDF。",
+        f"",
+        f"| 候选 Key | 候选 | 对照 Key | 对照 | 对照所在目录 | 标题 |",
+        f"|---|---|---|---|---|---|",
     ]
     for x in inbox_candidates:
-        lines.append(f"| `{x['key']}` | `{x['kept_key']}` | `{x['kept_col']}` | {x['ann_count']} / {x['note_count']} | {x['title'][:70]} |")
+        copy = f"{x['ann_count']} / {x['note_count']} / {'有' if x['has_pdf'] else '缺'}"
+        kept = f"{x['kept_ann_count']} / {x['kept_note_count']} / {'有' if x['kept_has_pdf'] else '缺'}"
+        lines.append(f"| `{x['key']}` | {copy} | `{x['kept_key']}` | {kept} | `{x['kept_col']}` | {x['title'][:70]} |")
 
     lines += [
         f"",

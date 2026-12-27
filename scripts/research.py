@@ -199,6 +199,11 @@ def md(text):
     return re.sub(r"([\\|*_\x60\[\]<>])", r"\\\1", text)
 
 
+def clause(text):
+    # The sentence around it already ends with its own full stop
+    return md(str(text).strip().rstrip("。."))
+
+
 def render(data, refs, mode, questions, aims, summary):
     title = md(data["title"])
     lines = [f"# {LABEL[mode]} · {title}", ""]
@@ -247,10 +252,10 @@ def render(data, refs, mode, questions, aims, summary):
                     lines.append(f"- **待核** · {ref}（{r['access']}），不计入结论。")
                 elif mode == "background":
                     lines.append(f"{md(r['finding'])}（{ref}，{md(r['locator'])}）。"
-                                 f"适用边界：{md(r['limit'])}。")
+                                 f"适用边界：{clause(r['limit'])}。")
                 else:
                     lines.append(f"- **{label}** · {md(r['study'])} / {ref} / {md(r['locator'])}："
-                                 f"{md(r['finding'])}。限制：{md(r['limit'])}。")
+                                 f"{clause(r['finding'])}。限制：{clause(r['limit'])}。")
             lines.append("")
         lines += ["**作者提出的缺口（待确认）**：" + md(q.get("gap", "").strip() or "待界定"), ""]
         if mode == "gap":
@@ -269,10 +274,10 @@ def render(data, refs, mode, questions, aims, summary):
             lines += [f"尚未对应研究目标：{q}。请确认是否保留为背景问题。", ""]
         for aid, a in aims.items():
             lines += [f"### {aid} ← {a['question']} · {md(a['objective'])}", "",
-                      f"- 方法：{md(a['method'])}；对照：{md(a['comparator'])}。",
-                      f"- 主要结局：{md(a['outcome'])}；判断规则：{md(a['decision'])}。",
-                      f"- 里程碑：{md(a['milestone'])}。",
-                      f"- 风险：{md(a['risk'])}；备选方案：{md(a['fallback'])}。", ""]
+                      f"- 方法：{clause(a['method'])}；对照：{clause(a['comparator'])}。",
+                      f"- 主要结局：{clause(a['outcome'])}；判断规则：{clause(a['decision'])}。",
+                      f"- 里程碑：{clause(a['milestone'])}。",
+                      f"- 风险：{clause(a['risk'])}；备选方案：{clause(a['fallback'])}。", ""]
     if mode == "grant":
         f = data["funding"]
         lines += [f"## 评审要求 · {md(f['call'])}", "",

@@ -5,7 +5,7 @@ from pathlib import Path
 
 def norm_doi(value):
     text = (value or "").strip().lower()
-    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", text)
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", text).rstrip(".,; ")
 
 
 def _end(text, pos, opener):

@@ -6,10 +6,20 @@
   "by_zotero_key": {
     "ABCD1234": "文献/02_临床预后与应变意义"
   },
+  "by_pdf_filename": {
+    "example_supplement.pdf": {
+      "attach_to_key": "ABCD1234"
+    }
+  },
   "keyword_rules": [
     {
       "collection": "文献/01_综述_指南与背景",
-      "patterns": ["review", "survey", "consensus", "guideline"]
+      "patterns": [
+        "review",
+        "survey",
+        "consensus",
+        "guideline"
+      ]
     }
   ]
 }

@@ -1,7 +1,8 @@
 ---
 name: zoya-lit-flow
 description: >-
-  Audit a personal Zotero library against project PDFs and Better BibTeX, or turn
+  Zoya's literature workflow (zoya-lit-flow). Audit a personal Zotero library
+  against project PDFs and Better BibTeX, or turn
   a curated bibliography and source-checked observations into a literature review
   matrix, research background, evidence gaps, a proposal or a grant criteria map.
   Use for citation traceability, counterevidence and project planning, not for
@@ -11,7 +12,7 @@ description: >-
 # zoya-lit-flow
 
 先按请求选择入口。研究和文库管理相互独立，写背景或开题不需要扫描整个 Zotero。
-从技能目录运行脚本，输入和输出放在项目私有路径，不在公共仓库里放真实材料。
+从技能目录运行脚本，输入和输出放在项目私有路径，不在公共仓库里放真实材料。用户想先看效果时，运行 `python3 examples/make_demo.py <新文件夹>` 生成虚构文库再审计，或用 [合成示例](examples/project.json) 跑一遍研究模式。
 
 ## 研究背景、综述、缺口、开题或基金
 
@@ -31,8 +32,8 @@ description: >-
 
 ## 文库对账与可选补检
 
-按 [README](README.md#zotero-对账) 运行 `scripts/zotero_audit_and_sync.py`。使用用户指明的数据库与项目范围。个人库审计会读取个人库全体条目的部分字段；仅需单项目分析时优先使用导出文件。禁止直接写 SQLite。
+按 [README](README.md#yours) 运行 `scripts/zotero_audit_and_sync.py`，每次用新的 `--out-dir`。使用用户指明的数据库与项目范围。提示 `not found` 时改正路径；提示 `snapshot timed out` 时请用户退出 Zotero 再跑；出现 `Warning: Zotero has no collection` 时，从它列出的顶层分类里和用户确认 `--root-collection`，再重跑。个人库审计会读取个人库全体条目的部分字段；仅需单项目分析时优先使用导出文件。禁止直接写 SQLite。
 
-- 默认只生成差异和计划。批注、笔记、补充材料及同题不同 DOI 均需人工核对。不删除、不把候选当作已执行。未经针对性授权不要导入、运行写入脚本、安装插件、重建索引或上传文献。
-- 可按用户要求和实际可用工具，用 PubMed、Europe PMC、OpenAlex、arXiv 等查新，追查前后向引用。记录库、检索式、日期和范围，核对 DOI、勘误、撤稿及预印本版本。仅在合法授权范围取得全文。文献检索、全文阅读和第三方插件不是此 CLI 提供的能力。
+- 默认只生成差异和计划。批注、笔记、补充材料及同题不同 DOI 均需人工核对；重复候选看 `manual_review.inbox_candidates` 里两份的批注、笔记和 PDF，说明哪一份更值得留。不删除、不把候选当作已执行。未经针对性授权不要导入、运行写入脚本、安装插件、重建索引或上传文献。
+- 可按用户要求和实际可用工具，用 PubMed、Europe PMC、OpenAlex、arXiv 等查新，追查前后向引用。记录库、检索式、日期和范围，核对 DOI、勘误、撤稿及预印本版本。仅在合法授权范围取得全文。文献检索、全文阅读和第三方插件不是此 CLI 提供的能力。用户要装 `zotero-mcp-server` 时，先核对上游更新记录：PyPI 0.18.1 在 2026-12-10 被植入恶意代码，0.18.2 的 GitHub 发行包和 Docker 镜像同样受影响。
 - 汇报个人库匹配数、待核数、输出位置与下一步。分开报告库内缺附件记录和本地文件未找到，不能承诺“已同步”。如用户要更新，先展示会改动的条目、分类或附件，备份并人工确认后才在 Zotero 客户端操作，执行后重新审计。

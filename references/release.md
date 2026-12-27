@@ -9,7 +9,7 @@
 
 ## 运行与兼容性
 
-- 运行 `python3 -m unittest discover -s tests -v`。装有 Node.js 时核对 JS 模拟测试不是 skipped。再用 README 的合成例子试运行五种输出。[CI 配置参考](../docs/ci-template.yml)只使用模拟资料，当前作为文档范例，未启用远程工作流。日后启用后，请到 GitHub 核对实际运行结果。
+- 运行 `python3 -m unittest discover -s tests -v`。装有 Node.js 时核对 JS 模拟测试不是 skipped。再用 README 的合成例子试运行五种输出。[远程测试](../.github/workflows/tests.yml)只使用模拟资料，每次推送后到 GitHub 核对实际运行结果。
 - 对实际支持的 Zotero 版本，在隔离、关闭同步的测试配置中用虚构资料另测：个人库与群组同名，缺附件、重名 PDF、不同 DOI 同标题、同一文献多分类、笔记与批注保护。先对比预览和计划，再评估是否允许写入；保存前后快照和版本说明。不能把模拟通过等同真实客户端兼容。
 - 新版改变了 JS 行为与部分 JSON 字段。旧的删除、移除原分类、自动补 DOI、自动升级预印本和在线识别不再执行。重复项候选见 `manual_review.inbox_candidates`，DOI 建议见 `manual_review.doi_suggestions`。旧计划不要复用。只接受从可信来源取得的脚本和规则文件。
 - 本仓库不依赖 MCP。原说明曾建议固定某个“安全版”；不再作此承诺。若单独用第三方插件，特别是曾用过相关撤回版本，请核对[上游变更记录](https://github.com/54yyyu/zotero-mcp/blob/main/CHANGELOG.md)及其[事件说明](https://github.com/54yyyu/zotero-mcp/issues/955)。

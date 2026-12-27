@@ -11,6 +11,7 @@ zotero_sync/
 01_missing_from_zotero.bib
 02_zotero_update.js
 audit_data.json
+demo/
 
 # Private projects, generated reports, reference exports and research data
 private/
