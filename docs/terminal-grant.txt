@@ -1,0 +1,116 @@
+$ python3 scripts/wizard.py
+zoya-lit-flow · 引导模式
+一次回答一项。:back 返回；:cancel 退出；可选项用 :skip。
+直到你在最后键入 yes 才保存。不联网，不改 Zotero。
+1 研究背景  2 证据缺口  3 开题  4 基金申请：4
+项目标题：局部应变能不能靠全局误差把关？
+这次要核对哪一个具体的研究问题或可被反驳的论断？：同一心动相位，全局应变绝对误差小于 1 个百分点时，预设异常区域的绝对误差也小于 3 个百分点。
+读者是谁（导师、答辩委员会、基金评审等）？：开题导师；关心局部验证
+这批证据覆盖哪些资料、日期、对象或纳入条件？：仅 5 份虚构报告；均为模拟，当作流程练习，不代表真实文献检索
+项目级 UTF-8 .bib 文件路径（不读取整个 Zotero 库）：examples/cine-cmr-demo.bib
+
+2 / 4 · 选择证据。不同报告可能是同一研究；不要把搜索未命中写成领域空白。
+匹配 5 条（最多显示 12 条；可再缩小关键词）：
+  DEMO_CMR_A  ·  Synthetic cine CMR case: high-contrast scenario
+  DEMO_CMR_A2  ·  Synthetic cine CMR case: supplemental report on the same simulations
+  DEMO_CMR_B  ·  Synthetic cine CMR case: low-contrast counterexample
+  DEMO_CMR_C  ·  Synthetic cine CMR case: whole-slice error only
+  DEMO_CMR_D  ·  Synthetic cine CMR case: abstract awaiting full-text check
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：?CMR
+匹配 5 条（最多显示 12 条；可再缩小关键词）：
+  DEMO_CMR_A  ·  Synthetic cine CMR case: high-contrast scenario
+  DEMO_CMR_A2  ·  Synthetic cine CMR case: supplemental report on the same simulations
+  DEMO_CMR_B  ·  Synthetic cine CMR case: low-contrast counterexample
+  DEMO_CMR_C  ·  Synthetic cine CMR case: whole-slice error only
+  DEMO_CMR_D  ·  Synthetic cine CMR case: abstract awaiting full-text check
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：DEMO_CMR_A
+你核对了什么？metadata 书目 / abstract 摘要 / full_text 全文 [metadata]：full_text
+这篇是什么证据？supports 支持 / challenges 反例 / indirect 间接 / pending 未定 [pending]：supports
+研究 ID（同一研究的多份报告用同一个 ID）：S01
+原文位置（页、图、表或章节）：虚构主报告 p.4, Fig.2
+实际观察到了什么（数字注意分母和单位）？：高对比度模拟中，全局误差 0.7、预设区域误差 2.0 个百分点
+什么条件不适用或没有被测量？：只测高对比度
+已暂存在本次会话里。
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：DEMO_CMR_A2
+你核对了什么？metadata 书目 / abstract 摘要 / full_text 全文 [metadata]：full_text
+这篇是什么证据？supports 支持 / challenges 反例 / indirect 间接 / pending 未定 [pending]：supports
+研究 ID（同一研究的多份报告用同一个 ID）：S01
+原文位置（页、图、表或章节）：虚构补充报告 Table S1
+实际观察到了什么（数字注意分母和单位）？：同一模拟系列重新采样后，全局误差 0.8、预设区域误差 2.1 个百分点
+什么条件不适用或没有被测量？：沿用相同模拟系列，不能算独立验证
+已暂存在本次会话里。
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：DEMO_CMR_B
+你核对了什么？metadata 书目 / abstract 摘要 / full_text 全文 [metadata]：full_text
+这篇是什么证据？supports 支持 / challenges 反例 / indirect 间接 / pending 未定 [pending]：challenges
+研究 ID（同一研究的多份报告用同一个 ID）：S02
+原文位置（页、图、表或章节）：虚构报告 p.6, Fig.3
+实际观察到了什么（数字注意分母和单位）？：低对比度模拟中，全局误差 0.8、预设区域误差 5.0 个百分点
+什么条件不适用或没有被测量？：仅见于该模拟条件，不代表临床频率
+已暂存在本次会话里。
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：DEMO_CMR_C
+你核对了什么？metadata 书目 / abstract 摘要 / full_text 全文 [metadata]：full_text
+这篇是什么证据？supports 支持 / challenges 反例 / indirect 间接 / pending 未定 [pending]：indirect
+研究 ID（同一研究的多份报告用同一个 ID）：S03
+原文位置（页、图、表或章节）：虚构报告 p.5, Table 2
+实际观察到了什么（数字注意分母和单位）？：只报告全局应变绝对误差
+什么条件不适用或没有被测量？：未与同一时相的预设区域误差配对
+已暂存在本次会话里。
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：DEMO_CMR_D
+你核对了什么？metadata 书目 / abstract 摘要 / full_text 全文 [metadata]：abstract
+仅有书目/摘要，保留为待核；不会进入方向计数。
+已暂存在本次会话里。
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：list
+  1. DEMO_CMR_A · 直接支持 · S01 · 虚构主报告 p.4, Fig.2
+  2. DEMO_CMR_A2 · 直接支持 · S01 · 虚构补充报告 Table S1
+  3. DEMO_CMR_B · 直接反例 · S02 · 虚构报告 p.6, Fig.3
+  4. DEMO_CMR_C · 间接证据 · S03 · 虚构报告 p.5, Table 2
+  5. DEMO_CMR_D · 待核 · 待核 · 无定位
+输入 citekey 录入；?关键词 查找；list 查看；edit 序号 / del 序号 调整；done 下一步：done
+
+3 / 4 · 写清证据边界和下一步。这里填的是计划，不是研究结果。
+当前判断：直接证据有分歧，需核对条件；仍有待核报告。已编码 4 份报告，3 个研究 ID；待核 1 份。
+在这批材料里，还欠缺哪种直接证据？：尚需在同一批模拟序列里分开控制区域大小与图像对比度，逐例配对全局和区域误差。
+研究目标：尚未录入
+new 新增；edit ID 修改；del ID 移除；done 下一步 [new]：new
+拟检验什么：找出全局合格但局部超差的条件
+准备用什么方法：在已知形变的模拟心肌里，交叉改变预设区域大小和图像对比度；在同一相位比较。
+对照或参照标准是什么：同一模拟预设的区域及形变；设无缺损对照。
+主要结局是什么：全局误差 <1 个百分点者中，区域误差 ≥3 个百分点的比例；按条件报告。
+什么结果支持你的判断？什么结果会让你改主意：只要出现一个明确反例，就推翻无条件推断；每种条件另外报告误差和不确定性。
+何时完成什么里程碑：第 1 月冻结模拟设计，第 2 月完成按条件汇总表。
+最可能在哪一步失败：低对比度时可能跟踪失败，导致只纳入容易的例子。
+失败后的备选方案：单列跟踪失败数与原因，不把失败例计作零误差。
+研究目标：A1 找出全局合格但局部超差的条件
+new 新增；edit ID 修改；del ID 移除；done 下一步 [done]：done
+基金模式需要真实征集要求。没有确定基金时，请返回选择开题，不虚构要求。
+基金/具体征集名称：教学模拟征集（不存在）
+实际征集官方网页（仅记录，不联网）：https://example.org/tutorial-only
+你核对公告的日期 YYYY-MM-DD：2026-01-10
+评审要求：尚未录入
+new 新增；edit ID 修改；del ID 移除；done 下一步 [new]：new
+哪一条评审要求：演示条款：说明如何界定成功
+在公告哪一节或哪一页：模拟说明 §1
+对应哪个目标 ID：A1
+打算怎样回应（可 :skip）：按预设误差阈值定义
+资源/预算依据是什么（未定可跳过）（可 :skip）：:skip
+谁负责核实这一项：研究者（教学）
+评审要求：C1 演示条款：说明如何界定成功
+new 新增；edit ID 修改；del ID 移除；done 下一步 [done]：done
+
+4 / 4 · 预览。还没有写入任何文件。
+基金评审对照 · 局部应变能不能靠全局误差把关？ · 读者：开题导师；关心局部验证
+论断：同一心动相位，全局应变绝对误差小于 1 个百分点时，预设异常区域的绝对误差也小于 3 个百分点。
+范围：仅 5 份虚构报告；均为模拟，当作流程练习，不代表真实文献检索
+缺口：尚需在同一批模拟序列里分开控制区域大小与图像对比度，逐例配对全局和区域误差。
+  1. DEMO_CMR_A · 直接支持 · S01 · 虚构主报告 p.4, Fig.2
+  2. DEMO_CMR_A2 · 直接支持 · S01 · 虚构补充报告 Table S1
+  3. DEMO_CMR_B · 直接反例 · S02 · 虚构报告 p.6, Fig.3
+  4. DEMO_CMR_C · 间接证据 · S03 · 虚构报告 p.5, Table 2
+  5. DEMO_CMR_D · 待核 · 待核 · 无定位
+  A1 · 找出全局合格但局部超差的条件 → 全局误差 <1 个百分点者中，区域误差 ≥3 个百分点的比例；按条件报告。（只要出现一个明确反例，就推翻无条件推断；每种条件另外报告误差和不确定性。）
+征集：教学模拟征集（不存在）；评审要求：1
+  C1 → A1 · 待补
+选择：full 看全文；setup 改信息；evidence 改证据；plan 改下一步；save 选择保存目录：save
+保存到新目录（不要选择公共位置）：private/cine-grant-demo
+文件才会写入 private/cine-grant-demo。确定则键入 yes；不确定键入 no 或 :back：yes
+已写入 3 个文件：private/cine-grant-demo。没有连接 Zotero 或上传资料。

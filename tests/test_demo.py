@@ -42,29 +42,35 @@ class Demo(unittest.TestCase):
 
     def test_counts_shown_in_the_readme(self):
         expected = {
-            "total_zotero_items": 11, "bib_total": 6, "bib_in_root": 4, "bib_missing_from_zotero": 2,
-            "pdf_root_missing_from_zotero": 1, "preprint_upgrades": 1, "inbox_total": 5,
-            "inbox_clean_dups": 1, "inbox_protected": 3, "inbox_to_move": 1, "missing_pdfs": 3,
+            "total_zotero_items": 11, "bib_total": 6, "bib_missing_from_zotero": 2, "bib_only_outside_root": 1,
+            "bib_manual_review": 3, "pdf_manual_review": 1, "preprint_upgrades": 1, "inbox_total": 5,
+            "inbox_duplicate_candidates": 4, "inbox_to_move": 1, "missing_pdfs": 3,
         }
         self.assertEqual({k: self.data["summary"][k] for k in expected}, expected)
 
-    def test_only_the_harmless_duplicate_is_trashed(self):
-        actions = self.data["actions"]
-        self.assertEqual([x["key"] for x in actions["clean_inbox_duplicates"]], ["SURVEY02"])
-        reasons = {x["key"]: x["reason"] for x in self.data["inbox_protected"]}
-        self.assertEqual(reasons, {
-            "NOTED001": "有笔记", "HASPDF01": "保留的那份没有 PDF", "SAMENAME": "标题相同，第一作者不同",
+    def test_duplicates_say_which_copy_has_the_note_or_pdf(self):
+        rows = {
+            x["key"]: (x["kept_key"], x["note_count"], x["has_pdf"], x["kept_ann_count"], x["kept_has_pdf"])
+            for x in self.data["manual_review"]["inbox_candidates"]
+        }
+        self.assertEqual(rows, {
+            "SURVEY02": ("SURVEY01", 0, False, 2, True), "NOTED001": ("SURVEY01", 1, False, 2, True),
+            "HASPDF01": ("NOPDF001", 0, True, 0, False), "SAMENAME": ("CHINESE1", 0, True, 0, True),
         })
 
-    def test_chinese_title_without_doi_is_found(self):
+    def test_chinese_title_without_doi_is_not_reported_missing(self):
         missing = {x["bib_key"] for x in self.data["actions"]["file_after_import"]}
         self.assertEqual(missing, {"fern2024", "grove2025"})
+        self.assertIn("shili2020", self.data["manual_review"]["bib_keys"])
         self.assertFalse(flow.distinctive(flow.norm_title("研究综述")))
 
-    def test_pdf_paths_are_absolute(self):
-        paths = [x["pdf_path"] for x in self.data["actions"]["file_after_import"] if "pdf_path" in x]
-        self.assertEqual(len(paths), 1)
-        self.assertTrue(Path(paths[0]).is_absolute())
+    def test_trailing_punctuation_does_not_hide_a_doi(self):
+        self.assertEqual(flow.norm_doi("https://doi.org/10.5555/Demo.1. "), "10.5555/demo.1")
+
+    def test_report_says_why_an_entry_needs_checking(self):
+        report = (self.demo / "out/00_zotero_audit_report.md").read_text(encoding="utf-8")
+        self.assertIn("- 书目 `amber2021`：3 条记录共用这个 DOI", report)
+        self.assertIn("- 书目 `shili2020`：只有题名对得上", report)
 
     def test_zotero_database_is_untouched(self):
         self.assertEqual((self.demo / "zotero/zotero.sqlite").read_bytes(), self.database)
@@ -119,24 +125,11 @@ class Demo(unittest.TestCase):
         self.assertFalse(any(x.get("saved") or x["deleted"] for x in preview["items"].values()))
 
         after = run(updater, "apply")["items"]
-        self.assertEqual([k for k, x in after.items() if x["deleted"]], ["SURVEY02"])
-        self.assertEqual(after["NODOI001"]["DOI"], "10.5555/demo.2019.005")
-        self.assertEqual(after["TRIAGE01"]["collections"], [3])
-        self.assertIn(4, after["JOURNAL1"]["collections"])
-        self.assertIn("superseded_preprint", after["PREPRINT"]["tags"])
-        self.assertEqual(after["IMPORTED"]["collections"], [4])
-        self.assertTrue(after["IMPORTED"]["pdfs"][0]["path"].endswith("fern2024_constructed_pipeline.pdf"))
-
-        # Even if the list is wrong, the updater re-checks notes and PDFs before trashing
-        forced = flow.generate_zotero_js({"clean_inbox_duplicates": [
-            {"key": "NOTED001", "kept_key": "SURVEY01", "kept_col": ""},
-            {"key": "HASPDF01", "kept_key": "NOPDF001", "kept_col": ""},
-        ]})
-        bad = self.demo / "forced.js"
-        bad.write_text(forced, encoding="utf-8")
-        out = run(bad, "apply")
-        self.assertEqual(out["result"]["summary"]["skippedProtected"], 2)
-        self.assertFalse(any(x["deleted"] for x in out["items"].values()))
+        self.assertFalse(any(x["deleted"] for x in after.values()))
+        self.assertEqual(after["NODOI001"].get("DOI"), "")
+        self.assertEqual(after["TRIAGE01"]["collections"], [2, 3])  # added to 01_综述, still in the inbox
+        self.assertEqual(after["JOURNAL1"]["collections"], [5, 2])
+        self.assertEqual(after["IMPORTED"]["collections"], [2])
 
 
 if __name__ == "__main__":

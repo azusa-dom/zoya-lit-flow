@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "demo": true,
+  "title": "缩小图片后，小目标还能定位准吗？",
+  "scope": "教学用模拟图像；仅限下列五份虚构报告，不构成真实文献检索",
+  "as_of": "2026-01-10",
+  "questions": [
+    {
+      "id": "Q1",
+      "claim": "缩小至原图的 50% 后，小目标平均定位误差的增量小于 1 个原图像素",
+      "gap": "两组报告对信噪比与目标大小的设置不同，缩小何时会影响定位还不清楚。需要在相同输入上分别改变这两个因素"
+    },
+    {
+      "id": "Q2",
+      "claim": "图像整体相似度能预测每个小目标的位置误差",
+      "gap": "已提取的结果只报告整体相似度，未与逐目标的定位误差配对，仍需核对另一份全文"
+    }
+  ],
+  "evidence": [
+    {
+      "question": "Q1",
+      "citekey": "DEMO_A",
+      "study": "S01",
+      "kind": "supports",
+      "access": "full_text",
+      "locator": "p. 4, Fig. 2",
+      "finding": "在高信噪比模拟图中，平均定位误差增量的置信上限为 0.6 个原图像素",
+      "limit": "只测了高信噪比条件，不能外推到噪声更大的图像"
+    },
+    {
+      "question": "Q1",
+      "citekey": "DEMO_A2",
+      "study": "S01",
+      "kind": "supports",
+      "access": "full_text",
+      "locator": "Appendix A, Table 1",
+      "finding": "同一批图像重复标注后，误差增量的置信上限为 0.7 个原图像素",
+      "limit": "与主报告使用相同图像，不是独立复现"
+    },
+    {
+      "question": "Q1",
+      "citekey": "DEMO_B",
+      "study": "S02",
+      "kind": "challenges",
+      "access": "full_text",
+      "locator": "p. 6, Fig. 3",
+      "finding": "在低信噪比条件下，最小目标误差增量的置信下限达到 1.2 个原图像素",
+      "limit": "目标更小，不能把差异单独归因于噪声"
+    },
+    {
+      "question": "Q2",
+      "citekey": "DEMO_C",
+      "study": "S03",
+      "kind": "indirect",
+      "access": "full_text",
+      "locator": "p. 8, Table 2",
+      "finding": "缩小后整体结构相似度仍较高",
+      "limit": "没有报告逐目标位置"
+    },
+    {
+      "question": "Q2",
+      "citekey": "DEMO_D",
+      "kind": "pending",
+      "access": "abstract"
+    }
+  ],
+  "aims": [
+    {
+      "id": "A1",
+      "question": "Q1",
+      "objective": "找出缩图后定位误差增大的条件",
+      "method": "用已知中心点的模拟图，交叉改变噪声与直径；对同一输入配对测量",
+      "comparator": "原图与缩至 50% 再恢复尺寸的图像",
+      "outcome": "缩图相对原图的平均绝对定位误差增量，以原图像素表示",
+      "decision": "演示阈值为 1 像素；各层同时置信上限均低于阈值才支持预设条件下的非劣效，否则不作此结论",
+      "milestone": "第 2 月冻结模拟参数，第 4 月交付分层误差表",
+      "risk": "极小目标可能检测不到",
+      "fallback": "另报漏检率，区分未检出和已检出目标的位置误差"
+    },
+    {
+      "id": "A2",
+      "question": "Q2",
+      "objective": "测试整体相似度能否预警局部定位失败",
+      "method": "先补核待查全文，再在独立模拟图中逐目标配对全局评分和位置误差",
+      "comparator": "已知目标中心点及固定位置容差",
+      "outcome": "预警漏报率及其置信区间",
+      "decision": "演示容许值为 5%；若漏报率置信上限不低于 5%，不单独依赖全图评分",
+      "milestone": "第 6 月交付按图像分组的验证表",
+      "risk": "同一图内多个目标相关",
+      "fallback": "以图像而非目标为单位重抽样"
+    }
+  ],
+  "funding": {
+    "call": "教学用模拟征集（不是实际资助机会）",
+    "url": "https://example.org/demo-call",
+    "checked": "2026-01-10",
+    "criteria": [
+      {
+        "id": "C1",
+        "criterion": "Vision · 为什么值得做？",
+        "locator": "教学样表 §1",
+        "aim": "A1",
+        "owner": "项目负责人",
+        "response": "界定可接受的缩图条件，避免把全图相似误当作局部准确",
+        "resources": "复用既有模拟脚本，无需收集真人影像"
+      },
+      {
+        "id": "C2",
+        "criterion": "Approach · 如何控制风险？",
+        "locator": "教学样表 §2",
+        "aim": "A2",
+        "owner": "统计负责人",
+        "response": "按图像划分验证集并预先定义漏报判据",
+        "resources": ""
+      }
+    ]
+  }
+}

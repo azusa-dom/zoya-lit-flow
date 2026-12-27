@@ -61,10 +61,11 @@ BIB = """@article{amber2021,
 RULES = {"keyword_rules": [{"collection": SURVEYS, "patterns": ["review", "survey"]}]}
 
 SCHEMA = """
-CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT, parentCollectionID INT, key TEXT);
+CREATE TABLE libraries (libraryID INTEGER PRIMARY KEY, type TEXT);
+CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT, parentCollectionID INT, key TEXT, libraryID INT);
 CREATE TABLE deletedCollections (collectionID INTEGER PRIMARY KEY);
 CREATE TABLE itemTypes (itemTypeID INTEGER PRIMARY KEY, typeName TEXT);
-CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INT, dateAdded TEXT, dateModified TEXT, key TEXT);
+CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INT, dateAdded TEXT, dateModified TEXT, key TEXT, libraryID INT);
 CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
 CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT);
 CREATE TABLE itemData (itemID INT, fieldID INT, valueID INT);
@@ -77,6 +78,7 @@ CREATE TABLE itemTags (itemID INT, tagID INT);
 CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INT, contentType TEXT, path TEXT);
 CREATE TABLE itemAnnotations (itemID INTEGER PRIMARY KEY, parentItemID INT);
 CREATE TABLE itemNotes (itemID INTEGER PRIMARY KEY, parentItemID INT);
+INSERT INTO libraries VALUES (1, 'user');
 INSERT INTO itemTypes VALUES (1, 'journalArticle'), (2, 'attachment'), (3, 'note'), (4, 'annotation');
 INSERT INTO fields VALUES (1, 'title'), (2, 'DOI'), (3, 'date');
 """
@@ -95,12 +97,12 @@ def build(root):
         return db.execute(f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row).lastrowid
 
     def item(kind, key):
-        return add("items", None, kind, "2026-01-01", "2026-01-01", key)
+        return add("items", None, kind, "2026-01-01", "2026-01-01", key, 1)
 
     collections = {}
     for path in ("文献", INBOX, SURVEYS, METHODS, LOOSE):
         parent, _, name = path.rpartition("/")
-        collections[path] = add("collections", None, name, collections.get(parent), f"COL{len(collections):05}")
+        collections[path] = add("collections", None, name, collections.get(parent), f"COL{len(collections):05}", 1)
 
     for n, (key, collection, title, author, year, doi, pdf, annotations, notes) in enumerate(PAPERS):
         paper = item(1, key)

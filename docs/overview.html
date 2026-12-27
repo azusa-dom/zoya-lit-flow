@@ -14,6 +14,7 @@ section:nth-child(2) .row b{color:var(--red);min-width:22px}
 .row strong{display:block;font-size:16px}.row span{color:var(--grey);font-size:14px}
 section:nth-child(2) .row span{color:var(--ink);font-size:15px}
 pre{font:12.6px/1.4 Menlo,"PingFang SC",monospace;white-space:pre-wrap}
+pre .note{font:700 15px/1.4 "Helvetica Neue",Arial,"PingFang SC",sans-serif;color:var(--navy)}
 pre div{height:50px;border-bottom:1px solid var(--line);display:flex;align-items:center}
 footer{margin-top:16px;color:var(--grey);font-size:13.5px}
 .en{display:none}body.e .en{display:revert}body.e .zh{display:none}
@@ -23,13 +24,13 @@ footer{margin-top:16px;color:var(--grey);font-size:13.5px}
 <div class="row"><b>11</b><div><strong><i class="zh" style="font-style:normal">Zotero 文库</i><i class="en" style="font-style:normal">Zotero library</i></strong><span class="zh">有重复，也有旧预印本</span><span class="en">duplicates, old preprints</span></div></div>
 <div class="row"><b>2</b><div><strong><i class="zh" style="font-style:normal">本地 PDF 文件夹</i><i class="en" style="font-style:normal">PDF folder on disk</i></strong><span class="zh">有的文件改过名</span><span class="en">some files renamed</span></div></div>
 <div class="row"><b>6</b><div><strong>references.bib</strong><span class="zh">手稿正在引用的条目</span><span class="en">what the draft cites</span></div></div></section>
-<section><h2><i class="zh" style="font-style:normal">读一份副本，列出差异</i><i class="en" style="font-style:normal">Read a copy, list the gaps</i></h2>
+<section><h2><i class="zh" style="font-style:normal">读一份快照，列出差异</i><i class="en" style="font-style:normal">Read a snapshot, list the gaps</i></h2>
 <div class="row"><b>2</b><span class="zh">手稿引了，Zotero 里没有</span><span class="en">cited but not in Zotero</span></div>
-<div class="row"><b>1</b><span class="zh">预印本已有正式发表版</span><span class="en">preprint now published</span></div>
-<div class="row"><b>1</b><span class="zh">重复副本，可以清理</span><span class="en">duplicate safe to trash</span></div>
-<div class="row"><b>3</b><span class="zh">疑似重复，留给你手动合并</span><span class="en">likely duplicates left to you</span></div>
-<div class="row"><b>1</b><span class="zh">缺 DOI，可从手稿补上</span><span class="en">missing DOI found in the draft</span></div></section>
+<div class="row"><b>4</b><span class="zh">可能重复，由你合并</span><span class="en">likely duplicates for you to merge</span></div>
+<div class="row"><b>4</b><span class="zh">对不准，留给你核对</span><span class="en">uncertain matches to check</span></div>
+<div class="row"><b>1</b><span class="zh">预印本可能已正式发表</span><span class="en">preprint that may be published</span></div>
+<div class="row"><b>1</b><span class="zh">缺 DOI，手稿里有候选</span><span class="en">missing DOI, found in the draft</span></div></section>
 <section><h2><i class="zh" style="font-style:normal">先预览，你同意了再改</i><i class="en" style="font-style:normal">Preview first, then you apply it</i></h2>
-<pre><div>[DRY] Set DOI NODOI001 -> 10.5555/demo.2019.005</div><div>[DRY] Trash inbox duplicate: SURVEY02 (kept SURVEY01 in 文献/01_综述)</div><div>[DRY] Link/Move JOURNAL1 -> 文献/02_方法 (published version of preprint PREPRINT)</div><div>[DRY] Tag PREPRINT += #superseded_preprint</div><div>[DRY] File imported IMPORTED [fern2024] -> 文献/02_方法</div></pre></section>
+<pre><div>[DRY] Link TRIAGE01 -> 文献/01_综述 (triage from 文献/00_待核对: …)</div><div>[DRY] Link JOURNAL1 -> 文献/00_待核对 (cited in bib [cedar2023])</div><div>[DRY] File imported IMPORTED [fern2024] -> 文献/00_待核对</div><div>[SKIP] Missing or ambiguous DOI for grove2025</div><div class="note"><span class="zh">不删除条目，不移出分类，不改 DOI</span><span class="en">No deletions, no removals, no DOI edits</span></div></pre></section>
 </main><footer><span class="zh">数字和日志来自仓库自带的示例文库，论文均为虚构。自己跑一遍：python3 examples/make_demo.py</span><span class="en">Numbers and log lines come from the bundled demo library of made-up papers: python3 examples/make_demo.py</span></footer>
 <script>if(location.search==="?en")document.body.className="e"</script>
