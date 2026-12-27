@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8">
+<!-- Source of overview.png and overview.en.png. Render: chrome --headless --window-size=1000,384 --force-device-scale-factor=2 --screenshot=docs/overview.png docs/overview.html (add ?en for English) -->
+<style>
+:root{--navy:#0F4D92;--red:#B64342;--ink:#1D2530;--grey:#5B6673;--line:#D5DAE0}
+*{box-sizing:border-box;margin:0}
+body{width:1000px;height:384px;padding:26px 28px;background:#fff;color:var(--ink);font:15px/1.45 "Helvetica Neue",Arial,"PingFang SC",sans-serif}
+main{display:grid;grid-template-columns:252px 300px 1fr;gap:28px}
+h2{font-size:18px;line-height:1.3;padding-bottom:9px;border-bottom:3px solid var(--navy);margin-bottom:6px}
+section:nth-child(2) h2{border-color:var(--red)}
+.row{display:grid;grid-template-columns:auto 1fr;column-gap:12px;align-items:center;padding:0 0;height:50px;border-bottom:1px solid var(--line)}
+section:first-child .row{height:83.3px}
+.row b{font-size:26px;font-weight:700;color:var(--navy);min-width:32px;font-variant-numeric:tabular-nums}
+section:nth-child(2) .row b{color:var(--red);min-width:22px}
+.row strong{display:block;font-size:16px}.row span{color:var(--grey);font-size:14px}
+section:nth-child(2) .row span{color:var(--ink);font-size:15px}
+pre{font:12.6px/1.4 Menlo,"PingFang SC",monospace;white-space:pre-wrap}
+pre div{height:50px;border-bottom:1px solid var(--line);display:flex;align-items:center}
+footer{margin-top:16px;color:var(--grey);font-size:13.5px}
+.en{display:none}body.e .en{display:revert}body.e .zh{display:none}
+</style>
+<body><main>
+<section><h2><i class="zh" style="font-style:normal">三处文献，各记各的</i><i class="en" style="font-style:normal">Three places, three records</i></h2>
+<div class="row"><b>11</b><div><strong><i class="zh" style="font-style:normal">Zotero 文库</i><i class="en" style="font-style:normal">Zotero library</i></strong><span class="zh">有重复，也有旧预印本</span><span class="en">duplicates, old preprints</span></div></div>
+<div class="row"><b>2</b><div><strong><i class="zh" style="font-style:normal">本地 PDF 文件夹</i><i class="en" style="font-style:normal">PDF folder on disk</i></strong><span class="zh">有的文件改过名</span><span class="en">some files renamed</span></div></div>
+<div class="row"><b>6</b><div><strong>references.bib</strong><span class="zh">手稿正在引用的条目</span><span class="en">what the draft cites</span></div></div></section>
+<section><h2><i class="zh" style="font-style:normal">读一份副本，列出差异</i><i class="en" style="font-style:normal">Read a copy, list the gaps</i></h2>
+<div class="row"><b>2</b><span class="zh">手稿引了，Zotero 里没有</span><span class="en">cited but not in Zotero</span></div>
+<div class="row"><b>1</b><span class="zh">预印本已有正式发表版</span><span class="en">preprint now published</span></div>
+<div class="row"><b>1</b><span class="zh">重复副本，可以清理</span><span class="en">duplicate safe to trash</span></div>
+<div class="row"><b>3</b><span class="zh">疑似重复，留给你手动合并</span><span class="en">likely duplicates left to you</span></div>
+<div class="row"><b>1</b><span class="zh">缺 DOI，可从手稿补上</span><span class="en">missing DOI found in the draft</span></div></section>
+<section><h2><i class="zh" style="font-style:normal">先预览，你同意了再改</i><i class="en" style="font-style:normal">Preview first, then you apply it</i></h2>
+<pre><div>[DRY] Set DOI NODOI001 -> 10.5555/demo.2019.005</div><div>[DRY] Trash inbox duplicate: SURVEY02 (kept SURVEY01 in 文献/01_综述)</div><div>[DRY] Link/Move JOURNAL1 -> 文献/02_方法 (published version of preprint PREPRINT)</div><div>[DRY] Tag PREPRINT += #superseded_preprint</div><div>[DRY] File imported IMPORTED [fern2024] -> 文献/02_方法</div></pre></section>
+</main><footer><span class="zh">数字和日志来自仓库自带的示例文库，论文均为虚构。自己跑一遍：python3 examples/make_demo.py</span><span class="en">Numbers and log lines come from the bundled demo library of made-up papers: python3 examples/make_demo.py</span></footer>
+<script>if(location.search==="?en")document.body.className="e"</script>

@@ -1,164 +1,221 @@
 # zoya-lit-flow
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![tests](https://github.com/azusa-dom/zoya-lit-flow/actions/workflows/tests.yml/badge.svg)](https://github.com/azusa-dom/zoya-lit-flow/actions/workflows/tests.yml)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB.svg)](https://www.python.org/)
-[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-brightgreen.svg)](#)
-[![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Antigravity%20%7C%20Claude%20Code%20%7C%20Codex-8A2BE2.svg)](SKILL.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Zoya's Literature Workflow (`zoya-lit-flow`)** — 一套以 **Zotero + Better BibTeX** 为唯一真值源的端到端文献库管理、查找补充、去重核验与安全同步工作流。既可作为 **AI Agent Skill** 一句话调用，也可作为 **零依赖 Python CLI** 独立运行。
+中文 · [English](README.en.md)
 
-An end-to-end, conflict-free academic literature management workflow built around **Zotero + Better BibTeX** as the single source of truth. Designed to work both as a drop-in **AI Agent Skill** and as a **zero-dependency standalone Python CLI**.
+**综述写到后半程，Zotero、本地 PDF 文件夹和 `references.bib` 往往已经对不上了。这个脚本把三处核对一遍，告诉你差在哪，再生成一份可以先预览的 Zotero 更新脚本。**
 
----
+![左边是三处文献的数量，中间是核对出的差异，右边是执行前的预览日志](docs/overview.png)
 
-## Why `zoya-lit-flow`?
+这是我自己在用的文献流程。它只有一个 Python 文件，用标准库写成，不用装依赖。你可以在终端里直接运行，也可以装成 skill，让 Claude Code 或 Codex 替你跑。
 
-Writing a long literature review or thesis often causes drift across three places:
-1. **Your Zotero library** (duplicate imports, stale preprints, missing DOIs, unfiled inbox items)
-2. **Your local/iCloud PDF folder** (newly downloaded & renamed PDFs not yet synced into Zotero)
-3. **Your manuscript `references.bib`** (cited papers missing from Zotero or sitting outside your review collection)
+[先用示例文库试一次](#demo) · [换成自己的文库](#yours) · [交给 AI 助手](#agent) · [全部参数](#options) · [常见问题](#faq)
 
-Directly writing to `zotero.sqlite` with scripts risks locking the database or corrupting Zotero Cloud Sync. **`zoya-lit-flow` solves this cleanly**: it audits a read-only temporary snapshot of `zotero.sqlite` against both your local PDF tree and your `references.bib`, then generates a **`DRY_RUN`-first official Zotero JavaScript updater** that executes safely inside Zotero's own transactional API.
+## 为什么放心让它碰你的文库
 
----
+- **读的是副本。** 脚本把 `zotero.sqlite` 复制到临时目录再读，Zotero 开着也能跑。
+- **改动经过 Zotero 自己的接口。** 更新脚本在 Zotero 里运行，默认只列出打算做什么。你看过日志，把 `DRY_RUN` 改成 `false`，它才会动手。
+- **有价值的副本会留下。** 带批注的、带笔记的、手里握着唯一一份 PDF 的，还有题名相同但第一作者不同的，都会列出来等你手动合并。真正执行时，它会在 Zotero 里再查一遍批注、笔记和 PDF。
+- **PDF 改过名也认得。** 本地文件按内容（MD5）比对，重新下载或改名都不会被当成新文献。
+- **没有 DOI 的中文文献也能对上。** 中文题名直接参与匹配，知网导入的条目不会被误报成“缺失”。
+- **更新脚本有测试。** 每次提交都会拿示例文库生成更新脚本，在模拟的 Zotero 里实际执行，检查该删的删了、该留的都在。
 
-## 4-Layer Architecture
+<a id="demo"></a>
 
-```mermaid
-flowchart LR
-    A["1. Source of Truth\nZotero + Better BibTeX"] <--> B["2. AI Library Bridge\nZotPilot / Zotero MCP Plugin"]
-    C["3. Discovery & Snowballing\nPubMed · Europe PMC · OpenAlex\narXiv · bioRxiv · Filiation"] --> A
-    D["Local PDF Folder\n(--pdf-root)"] --> E["4. Audit & Safe Sync\nzotero_audit_and_sync.py"]
-    F["Manuscript references.bib\n(--bib)"] --> E
-    A -. "Read-only snapshot" .-> E
-    E --> G["01_missing_from_zotero.bib\n02_zotero_update.js (DRY_RUN)"]
-    G -- "Official Zotero JS API" --> A
-```
+## 先用示例文库试一次
 
-| Layer | Tools | Role |
-|---|---|---|
-| **1. Source of Truth** | [Zotero](https://www.zotero.org/) + [Better BibTeX](https://github.com/retorquere/zotero-better-bibtex) | Single source of truth for PDFs, metadata, stable citekeys, and synced `.bib` |
-| **2. AI Library Bridge** | [ZotPilot](https://github.com/xunhe730/ZotPilot) (passage-level semantic search) or Zotero MCP Plugin | Fine-grained local PDF retrieval, DOI/BibTeX ingestion, and tagging |
-| **3. Discovery & Snowballing** | PubMed / Europe PMC / OpenAlex / arXiv / bioRxiv skills + `scholarly.py` + optional [Filiation](https://github.com/codevector-2003/filiation) | Cross-domain search, forward/backward citation chasing, and OA PDF lookup |
-| **4. Sync & Verification** | `citation-checker` + `check_claims.py` + optional [citation-finder](https://github.com/HuiyuLi-2000/citation-finder) + **`zotero_audit_and_sync.py`** | Claim-level fact checking, three-way diffing, and safe Zotero sync |
+大约两分钟，全程不会碰你的 Zotero。
 
----
-
-## Core Features
-
-- **100% Lock-Free & Read-Only Snapshot**: Copies `zotero.sqlite` (+ WAL/SHM) into a temp directory before inspection—safe even while Zotero Desktop and Zotero Sync are running.
-- **Three-Way Diff (`Zotero` ↔ `--pdf-root` ↔ `--bib`)**:
-  - Compares local PDFs by **MD5 hash**, filename, and BibTeX key prefix so renamed or re-downloaded PDFs never trigger duplicates.
-  - Exports manuscript references missing from Zotero into `01_missing_from_zotero.bib`.
-  - Auto-attaches local PDFs (including supplementary files) and auto-imports standalone PDFs via `Zotero.Attachments.importFromFile`.
-- **Preprint → Published Upgrade Detection**: Flags items stored as arXiv/preprint DOIs inside your review collection when a published journal/conference version already exists in Zotero.
-- **Annotation & Note Protection Guard**: Checks both PDF annotation count and attached note count before marking any inbox duplicate for removal—**never touches annotated items**.
-- **Safe `DRY_RUN` Official Zotero JS Updater**: Runs via `Tools → Developer → Run JavaScript` using official `Zotero.Items` / `Zotero.Collections` transactions, fully preserving Zotero Cloud Sync integrity.
-
----
-
-## Installation
-
-### Option 1: Install as an AI Agent Skill
-
-Works with Antigravity, Claude Code, Codex, Gemini CLI, and any agent supporting `~/.agents/skills/`:
-
-```bash
-git clone https://github.com/azusa-dom/zoya-lit-flow.git ~/.agents/skills/zoya-lit-flow
-```
-
-Then ask your agent:
-> *"Run `zoya-lit-flow` to audit my Zotero library against `references.bib` and my local PDF folder."*
-
-### Option 2: Use Standalone via CLI
-
-Requires **Python 3.9+** only (zero third-party packages):
+**第 1 步　下载仓库**
 
 ```bash
 git clone https://github.com/azusa-dom/zoya-lit-flow.git
-python3 zoya-lit-flow/scripts/zotero_audit_and_sync.py --help
+cd zoya-lit-flow
 ```
 
----
-
-## Usage
-
-### 1. Run Audit & Generate Sync Bundle
+**第 2 步　生成一个示例文库**
 
 ```bash
-python3 ~/.agents/skills/zoya-lit-flow/scripts/zotero_audit_and_sync.py \
-  --bib "/path/to/manuscript/references.bib" \
-  --pdf-root "/path/to/local/PDF_folder" \
-  --root-collection "文献" \
-  --inbox-collection "文献/00_待核对" \
-  --rules "/path/to/classification_rules.json" \
-  --out-dir "./zotero_sync"
+python3 examples/make_demo.py
 ```
 
-#### CLI Arguments
+`demo/` 里会出现一个小型 Zotero 文库、一个 PDF 文件夹和一份 `references.bib`。里面的 11 篇论文都是虚构的，故意留了重复、旧预印本和缺失的 DOI。
 
-| Flag | Default | Description |
-|---|---|---|
-| `--zotero-dir` | `~/Zotero` | Path to your Zotero data directory |
-| `--bib` | *(optional)* | Path to project `references.bib` |
-| `--pdf-root` | *(optional)* | Authoritative local PDF directory (supports `00_`–`99_` numbered subfolders + root PDFs) |
-| `--root-collection` | `文献` | Target root collection in Zotero |
-| `--inbox-collection` | *(optional)* | Triage/inbox collection path (e.g. `文献/00_待核对`) for safe zero-annotation dedup |
-| `--watchlist-collection` | *(optional)* | Watchlist collection path to scan & tag unfiled candidate papers |
-| `--rules` | *(optional)* | Custom JSON classification rules (see [example](references/classification_rules_example.json)) |
-| `--out-dir` | *(required)* | Output directory for the generated sync bundle |
+**第 3 步　核对**
 
-#### Generated Deliverables (`--out-dir`)
+```bash
+python3 scripts/zotero_audit_and_sync.py \
+  --zotero-dir demo/zotero \
+  --bib demo/references.bib \
+  --pdf-root demo/pdfs \
+  --inbox-collection 文献/00_待核对 \
+  --rules demo/rules.json \
+  --out-dir demo/out
+```
 
-| File | Purpose |
+Windows 用户请把命令写成一行，去掉行尾的 `\`，并把 `python3` 换成 `py`。
+
+**第 4 步　打开报告**
+
+用任意编辑器打开 `demo/out/00_zotero_audit_report.md`，你会看到这些结果：
+
+| 报告里写的 | 为什么 |
 |---|---|
-| `00_zotero_audit_report.md` | Full health report: duplicates, preprint upgrades, missing refs, PDF diffs, missing DOIs/PDFs |
-| `01_missing_from_zotero.bib` | Manuscript citations missing from Zotero, ready for `File → Import` |
-| `02_zotero_update.js` | Official Zotero JS Runner script (`DRY_RUN = true` by default) |
-| `missing_pdfs.csv` | Items missing PDF attachments (ready for OA lookup tools) |
-| `audit_data.json` | Machine-readable JSON for custom pipelines or `pyzotero` |
+| Zotero 缺失 2 篇 | `fern2024` 的 PDF 在本地，`grove2025` 哪里都没有 |
+| 可清理的重复 1 篇 | `SURVEY02` 没有批注、笔记和 PDF，正式分类里已有同一篇 |
+| 重复但受保护 3 篇 | `NOTED001` 带笔记，`HASPDF01` 握着唯一一份 PDF，`SAMENAME` 题名相同但作者不同 |
+| 预印本可升级 1 组 | `PREPRINT` 的正式发表版 `JOURNAL1` 躺在别的分类里 |
+| 可回填 DOI 1 篇 | `NODOI001` 在 Zotero 里没有 DOI，手稿的 `.bib` 里有 |
 
-### 2. Apply Updates Safely Inside Zotero (3 Steps)
+看懂这张表，就可以换成自己的文库了。示例生成的 `02_zotero_update.js` 只供阅读，请不要粘进你真实的 Zotero。
 
-1. **Enable Better BibTeX** *(one-time)*: Open Zotero `Tools → Add-ons` and make sure **Better BibTeX** is enabled.
-2. **Import Missing Entries**: Click `File → Import` → select `01_missing_from_zotero.bib` *(uncheck "Place imported collections and items into new collection")*.
-3. **Run the Official JS Updater**: Open `Tools → Developer → Run JavaScript`, paste `02_zotero_update.js`:
-   - Keep `const DRY_RUN = true;` and click **Run** to inspect the complete planned action log.
-   - Change to `const DRY_RUN = false;` and click **Run** to apply safely and sync via Zotero Cloud.
+<a id="yours"></a>
 
----
+## 换成自己的文库
 
-## Customizing Classification Rules
+**第 1 步　准备三个路径**
 
-Create a `classification_rules.json` (template in [`references/classification_rules_example.json`](references/classification_rules_example.json)) supporting:
-- `by_bib_key`: exact BibTeX citekey → Zotero collection path
-- `by_zotero_key`: exact Zotero item key → Zotero collection path
-- `by_pdf_filename`: map local PDFs to a target collection, existing Zotero key, or `attach_to_key` (for supplementary files)
-- `keyword_rules`: ordered regex rules over title/venue/type
+| 需要什么 | 在哪里找 |
+|---|---|
+| Zotero 数据目录 | Zotero 的 设置 → 高级 → 文件和文件夹 → 数据存储位置。通常是 `~/Zotero`，这时可以不写 |
+| 手稿的 `references.bib` | 你的 LaTeX 项目，或者 Better BibTeX 自动导出的文件 |
+| 本地 PDF 文件夹（可选） | 根目录下的 PDF，以及 `01_综述`、`02_方法` 这种两位数字开头的子文件夹 |
 
----
+如果希望 PDF 自动挂到对应条目上，把文件名写成 `引用键_任意内容.pdf`，例如 `smith2024_strain_review.pdf`。
 
-## Security & Safety Notes
+**第 2 步　告诉它你的分类叫什么**
 
-- **Never write directly to `zotero.sqlite`** while Zotero Desktop or Zotero Sync is active.
-- **Supply-Chain Advisory (`zotero-mcp-server`)**: If you use PyPI `zotero-mcp-server` (`54yyyu/zotero-mcp`), avoid compromised versions **`0.18.1` and `0.18.2`**; pin to audited `0.18.0` or use Zotero's native MCP plugin / `ZotPilot` instead.
+脚本默认把 `文献` 当作综述的主分类。你的分类叫别的名字，就用 `--root-collection` 指定。写错也没关系，它会把 Zotero 里现有的顶层分类列给你看。
 
----
+如果你习惯先把新文献丢进一个“待整理”分类，用 `--inbox-collection` 写出完整路径，比如 `博士论文/待整理`。查重和自动归类只在这个分类里进行。
 
-## Repository Layout
+**第 3 步　运行**
+
+```bash
+python3 scripts/zotero_audit_and_sync.py \
+  --bib ~/papers/review/references.bib \
+  --pdf-root ~/papers/pdfs \
+  --root-collection 博士论文 \
+  --inbox-collection 博士论文/待整理 \
+  --out-dir zotero_sync
+```
+
+只想查手稿缺了哪些文献时，留下 `--bib`、`--root-collection` 和 `--out-dir` 就够了。
+
+**第 4 步　先读报告**
+
+| 生成的文件 | 用途 |
+|---|---|
+| `00_zotero_audit_report.md` | 完整报告，从这里读起 |
+| `01_missing_from_zotero.bib` | 手稿引了但 Zotero 没有的条目，可以直接导入 |
+| `02_zotero_update.js` | 在 Zotero 里运行的更新脚本 |
+| `missing_pdfs.csv` | 还没有 PDF 的条目，方便批量找全文 |
+| `audit_data.json` | 同样的结果，给程序读 |
+
+**第 5 步　在 Zotero 里应用**
+
+第一次正式执行前，先退出 Zotero，复制一份数据目录留底。
+
+1. 点 `文件 → 导入`，选 `01_missing_from_zotero.bib`，取消勾选“将导入的分类和条目放入新分类”。
+2. 点 `工具 → 开发者 → 执行 JavaScript`，把 `02_zotero_update.js` 的全部内容粘进去，点 **执行**。这一次只显示日志，每一行前面都有 `[DRY]`。
+3. 逐行看日志。没问题的话，把开头的 `const DRY_RUN = true;` 改成 `false`，再点一次 **执行**。
+4. 重新运行第 3 步的命令，确认差异已经消失。
+
+清理掉的重复条目在 Zotero 回收站里，后悔了可以还原。
+
+<a id="agent"></a>
+
+## 交给 AI 助手
+
+把仓库放进助手的 skill 目录：
+
+```bash
+# Claude Code
+git clone https://github.com/azusa-dom/zoya-lit-flow.git ~/.claude/skills/zoya-lit-flow
+```
+
+```bash
+# Codex 等读取 ~/.agents/skills 的助手
+git clone https://github.com/azusa-dom/zoya-lit-flow.git ~/.agents/skills/zoya-lit-flow
+```
+
+新开一个会话，换成你的路径说：
 
 ```text
-zoya-lit-flow/
-├── SKILL.md                                    # AI Agent Skill instructions
-├── README.md                                   # Documentation
-├── LICENSE                                     # MIT License
-├── .gitignore
-├── scripts/
-│   └── zotero_audit_and_sync.py                # Zero-dependency Zotero auditor & sync generator
-└── references/
-    └── classification_rules_example.json       # Custom classification rules template
+用 zoya-lit-flow 核对我的 Zotero。
+手稿的 bib 在 [你的 references.bib 路径]，PDF 在 [你的 PDF 文件夹]。
+主分类叫 [分类名]，待整理的文献在 [分类路径]。
+先给我讲报告里最需要处理的三件事，更新脚本由我自己在 Zotero 里运行。
 ```
 
-## License
+[SKILL.md](SKILL.md) 还写了后续步骤：按学科查新、前后向引文追踪、补全文、核对引文和论断。
 
-MIT License © 2026 Zoya
+<a id="options"></a>
+
+## 全部参数
+
+| 参数 | 默认值 | 作用 |
+|---|---|---|
+| `--out-dir` | 必填 | 结果写到哪里 |
+| `--bib` | 不比对 | 手稿的 `.bib` 文件 |
+| `--pdf-root` | 不比对 | 本地 PDF 文件夹 |
+| `--zotero-dir` | `~/Zotero` | Zotero 数据目录 |
+| `--root-collection` | `文献` | 综述所在的主分类 |
+| `--inbox-collection` | 不检查 | 待整理分类的完整路径 |
+| `--watchlist-collection` | 不检查 | 候选文献分类，还没进主分类的会打上标签 |
+| `--rules` | 不自动归类 | 归类规则，见下 |
+
+### 自动归类
+
+复制 [classification_rules_example.json](references/classification_rules_example.json) 改成自己的规则，用 `--rules` 传进去。脚本先看有没有点名的条目，再从上到下匹配关键词，都没中就放进 `default_collection`。
+
+| 字段 | 写法 |
+|---|---|
+| `by_bib_key` | 引用键 → 分类路径 |
+| `by_zotero_key` | Zotero 条目 key → 分类路径 |
+| `by_pdf_filename` | 文件名 → `collection`（放哪里）、`zotero_key`（就是这一条）或 `attach_to_key`（作为补充材料挂上去） |
+| `keyword_rules` | 用正则匹配题名、刊名和文献类型 |
+
+<a id="faq"></a>
+
+## 常见问题
+
+**提示 `not found`，然后停了。**
+路径写错了。脚本遇到不存在的路径会直接停下，免得给你一份“缺失 0 篇”的假报告。
+
+**几乎所有文献都被算成“库外”。**
+`--root-collection` 和你的分类名不一致。看终端里的 Warning，它列出了现有的顶层分类。
+
+**有些 PDF 没被扫到。**
+脚本只看根目录和两位数字开头的一级子文件夹。把 `综述` 改名为 `01_综述` 就能扫到。
+
+**它会把我的文献传到网上吗？**
+核对脚本不联网。更新脚本导入没有对应条目的 PDF 时，会调用 Zotero 自带的元数据识别，这一步由 Zotero 联网完成。
+
+**能和 Zotero MCP 一起用吗？**
+可以。PyPI 上 `zotero-mcp-server` 的 0.18.1 在 2026 年 12 月 10 日被植入恶意代码，0.18.2 的 GitHub 发行包和 Docker 镜像也受影响（[事件分析](https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised)）。装之前先确认版本是 0.18.0。
+
+## 搭配使用的工具
+
+| 环节 | 我用什么 |
+|---|---|
+| 文献和引用键 | [Zotero](https://www.zotero.org/) + [Better BibTeX](https://github.com/retorquere/zotero-better-bibtex) |
+| 在自己的 PDF 里按段落搜索 | [ZotPilot](https://github.com/xunhe730/ZotPilot) |
+| 前后向引文追踪 | [Filiation](https://github.com/codevector-2003/filiation) |
+| 给草稿补引文 | [citation-finder](https://github.com/HuiyuLi-2000/citation-finder) |
+| 三处核对与同步 | 本仓库 |
+
+这些工具都是可选的，核对脚本单独就能用。
+
+## 参与改进
+
+发现误报或漏报，请开 [issue](https://github.com/azusa-dom/zoya-lit-flow/issues)，附上报告里相关的那一行就行，不用发整个文库。改代码后运行：
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+[MIT](LICENSE) © 2026 Zoya

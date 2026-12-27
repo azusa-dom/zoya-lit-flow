@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 from collections import defaultdict
 from datetime import datetime
@@ -43,7 +44,12 @@ def norm_doi(s: str) -> str:
 def norm_title(s: str) -> str:
     s = re.sub(r"[{}]", "", s or "")
     s = re.sub(r"\\[a-zA-Z]+\{([^}]*)\}", r"\1", s)
-    return re.sub(r"[^a-z0-9]+", "", s.lower())
+    return re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", s.lower())
+
+
+def distinctive(title_key: str) -> bool:
+    """Long enough to match on the title alone; a Chinese character counts for more than a letter."""
+    return len(title_key) > (7 if re.search(r"[\u3400-\u9fff]", title_key) else 15)
 
 
 def is_preprint_doi(doi: str) -> bool:
@@ -456,6 +462,12 @@ async function run() {{
       summary.skippedProtected++;
       continue;
     }}
+    const kept = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, op.kept_key);
+    if (!kept || kept.deleted || (await itemHasPdfNamed(item, "") && !(await itemHasPdfNamed(kept, "")))) {{
+      log.push("[SKIP-PROTECTED] " + op.key + ": " + op.kept_key + " is gone or has no PDF");
+      summary.skippedProtected++;
+      continue;
+    }}
     log.push((DRY_RUN ? "[DRY] Trash inbox duplicate: " : "[TRASH] ") + op.key + " (kept " + op.kept_key + " in " + op.kept_col + ")");
     summary.removedFromInbox++;
     if (!DRY_RUN) {{
@@ -485,7 +497,7 @@ async function run() {{
 
   // 5. File newly imported items (matched by DOI or normalized title) & attach matched local PDFs
   function normDoi(s) {{ return (s || "").trim().toLowerCase().replace(/^https?:\\/\\/(dx\\.)?doi\\.org\\//, "").replace(/[.,;\\s]+$/, ""); }}
-  function normTitle(s) {{ return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, ""); }}
+  function normTitle(s) {{ return (s || "").toLowerCase().replace(/[^a-z0-9\\u3400-\\u9fff]+/g, ""); }}
 
   const allItems = await Zotero.Items.getAll(libraryID, true, false);
   const byDoi = new Map();
@@ -495,7 +507,7 @@ async function run() {{
     const d = normDoi(it.getField("DOI"));
     const t = normTitle(it.getField("title"));
     if (d) {{ if (!byDoi.has(d)) byDoi.set(d, []); byDoi.get(d).push(it); }}
-    if (t.length > 12) {{ if (!byTitle.has(t)) byTitle.set(t, []); byTitle.get(t).push(it); }}
+    if (t.length > (/[\\u3400-\\u9fff]/.test(t) ? 7 : 12)) {{ if (!byTitle.has(t)) byTitle.set(t, []); byTitle.get(t).push(it); }}
   }}
 
   async function itemHasPdfNamed(item, filename) {{
@@ -589,24 +601,43 @@ def main():
     ap = argparse.ArgumentParser(
         description="zoya-lit-flow: Audit Zotero library and generate a safe sync bundle."
     )
-    ap.add_argument("--zotero-dir", default=os.path.expanduser("~/Zotero"), help="Zotero data directory (default: ~/Zotero)")
-    ap.add_argument("--bib", default="", help="Optional project references.bib to compare against")
-    ap.add_argument("--pdf-root", default="", help="Optional authoritative local PDF folder (with 00_..99_ subfolders) to sync into Zotero")
+    ap.add_argument("--zotero-dir", type=os.path.expanduser, default=os.path.expanduser("~/Zotero"), help="Zotero data directory (default: ~/Zotero)")
+    ap.add_argument("--bib", type=os.path.expanduser, default="", help="Optional project references.bib to compare against")
+    ap.add_argument("--pdf-root", type=os.path.expanduser, default="", help="Optional authoritative local PDF folder (with 00_..99_ subfolders) to sync into Zotero")
     ap.add_argument("--root-collection", default="文献", help="Primary review root collection prefix (default: 文献)")
     ap.add_argument("--inbox-collection", default="", help="Optional inbox/triage collection path (e.g. 文献/00_待核对)")
     ap.add_argument("--watchlist-collection", default="", help="Optional watchlist collection path to scan for unfiled candidates")
-    ap.add_argument("--rules", default="", help="Optional JSON classification rules file")
-    ap.add_argument("--out-dir", required=True, help="Output directory for report, bib, and JS updater")
+    ap.add_argument("--rules", type=os.path.expanduser, default="", help="Optional JSON classification rules file")
+    ap.add_argument("--out-dir", type=os.path.expanduser, required=True, help="Output directory for report, bib, and JS updater")
     args = ap.parse_args()
+
+    # A mistyped path must stop here: skipping it would report "0 missing"
+    for flag, path, found in (
+        ("--zotero-dir", os.path.join(args.zotero_dir, "zotero.sqlite"), os.path.isfile),
+        ("--bib", args.bib, os.path.isfile),
+        ("--rules", args.rules, os.path.isfile),
+        ("--pdf-root", args.pdf_root, os.path.isdir),
+    ):
+        if path and not found(path):
+            ap.error(f"{flag}: not found: {path}")
+    if args.pdf_root:
+        args.pdf_root = os.path.abspath(args.pdf_root)  # Zotero attaches files by absolute path
 
     os.makedirs(args.out_dir, exist_ok=True)
     rules = {}
-    if args.rules and os.path.exists(args.rules):
+    if args.rules:
         with open(args.rules, "r", encoding="utf-8") as f:
             rules = json.load(f)
 
     items, col_key_by_path = read_zotero_snapshot(args.zotero_dir, hash_pdfs=bool(args.pdf_root))
-    bib_entries = parse_bib(args.bib) if args.bib and os.path.exists(args.bib) else []
+    bib_entries = parse_bib(args.bib) if args.bib else []
+    if args.root_collection not in col_key_by_path:
+        tops = ", ".join(sorted(c for c in col_key_by_path if "/" not in c)) or "none"
+        print(
+            f'Warning: Zotero has no collection "{args.root_collection}", so every item counts as outside it. '
+            f"Set --root-collection. Top-level collections: {tops}",
+            file=sys.stderr,
+        )
 
     doi_map = defaultdict(list)
     title_map = defaultdict(list)
@@ -617,7 +648,7 @@ def main():
         if d:
             doi_map[d].append(v)
         nt = norm_title(v["fields"].get("title"))
-        if len(nt) > 15:
+        if distinctive(nt):
             title_map[nt].append(v)
         for p in v["pdfs"]:
             if p["md5"]:
@@ -648,7 +679,7 @@ def main():
     import_standalone_pdfs = []
 
     bib_by_key = {b["key"].lower(): b for b in bib_entries}
-    if args.pdf_root and os.path.isdir(args.pdf_root):
+    if args.pdf_root:
         pdf_root_records = scan_pdf_root(args.pdf_root)
         # Index local PDFs by leading bibkey token (e.g. aletras1999_Aletras_1999_...pdf)
         for rec in pdf_root_records:
@@ -684,7 +715,7 @@ def main():
                     if be["doi"] and be["doi"] in doi_map:
                         matches.extend(doi_map[be["doi"]])
                     bnt = norm_title(be["title"])
-                    if len(bnt) > 15 and bnt in title_map:
+                    if distinctive(bnt) and bnt in title_map:
                         matches.extend(title_map[bnt])
             matches = list({z["key"]: z for z in matches}.values())
 
@@ -736,8 +767,36 @@ def main():
         v for v in items.values() if args.inbox_collection and args.inbox_collection in v["cols"]
     ]
     inbox_clean_dups = []
+    inbox_protected = []
     inbox_to_move = []
     inbox_seen_self = set()
+
+    def first_author(x):
+        return x["creators"][0].split(",")[0].strip().lower() if x["creators"] else ""
+
+    def add_inbox_dup(v, kept, kept_col):
+        """List a duplicate for the trash, unless deleting it could lose something."""
+        doi = norm_doi(v["fields"].get("DOI"))
+        same_doi = doi and doi == norm_doi(kept["fields"].get("DOI"))
+        authors = {first_author(v), first_author(kept)} - {""}
+        reason = (
+            "有批注" if v["ann_count"]
+            else "有笔记" if v["note_count"]
+            else "保留的那份没有 PDF" if v["has_pdf"] and not kept["has_pdf"]
+            else "标题相同，第一作者不同" if not same_doi and len(authors) > 1
+            else ""
+        )
+        (inbox_protected if reason else inbox_clean_dups).append(
+            {
+                "key": v["key"],
+                "title": v["fields"].get("title", ""),
+                "ann_count": v["ann_count"],
+                "note_count": v["note_count"],
+                "kept_key": kept["key"],
+                "kept_col": kept_col,
+                "reason": reason,
+            }
+        )
 
     for v in inbox_items:
         d = norm_doi(v["fields"].get("DOI"))
@@ -745,38 +804,20 @@ def main():
         matches = []
         if d:
             matches.extend(doi_map.get(d, []))
-        if len(nt) > 15:
+        if distinctive(nt):
             matches.extend(title_map.get(nt, []))
         others = [x for x in {x["key"]: x for x in matches}.values() if x["key"] != v["key"]]
         formal_others = [x for x in others if in_formal_root(x)]
         if formal_others:
             kept = sorted(formal_others, key=lambda x: (-x["ann_count"], -int(x["has_pdf"]), x["dateAdded"]))[0]
-            inbox_clean_dups.append(
-                {
-                    "key": v["key"],
-                    "title": v["fields"].get("title", ""),
-                    "ann_count": v["ann_count"],
-                    "note_count": v["note_count"],
-                    "kept_key": kept["key"],
-                    "kept_col": [c for c in kept["cols"] if c.startswith(root_prefix + "/")][0],
-                }
-            )
+            add_inbox_dup(v, kept, [c for c in kept["cols"] if c.startswith(root_prefix + "/")][0])
             continue
         inbox_others = [x for x in others if args.inbox_collection in x["cols"]]
         if inbox_others:
             group_sorted = sorted([v] + inbox_others, key=lambda x: (-x["ann_count"], -int(x["has_pdf"]), x["dateAdded"]))
             keeper = group_sorted[0]
             if v["key"] != keeper["key"]:
-                inbox_clean_dups.append(
-                    {
-                        "key": v["key"],
-                        "title": v["fields"].get("title", ""),
-                        "ann_count": v["ann_count"],
-                        "note_count": v["note_count"],
-                        "kept_key": keeper["key"],
-                        "kept_col": args.inbox_collection,
-                    }
-                )
+                add_inbox_dup(v, keeper, args.inbox_collection)
                 continue
             if keeper["key"] in inbox_seen_self:
                 continue
@@ -804,7 +845,7 @@ def main():
     bib_in_root = []
     bib_only_outside = []
     bib_missing = []
-    bib_by_nt = {norm_title(b["title"]): b for b in bib_entries if len(norm_title(b["title"])) > 15}
+    bib_by_nt = {norm_title(b["title"]): b for b in bib_entries if distinctive(norm_title(b["title"]))}
     attached_pdf_paths = set()
 
     for b in bib_entries:
@@ -812,7 +853,7 @@ def main():
         matches = []
         if b["doi"] and b["doi"] in doi_map:
             matches.extend(doi_map[b["doi"]])
-        if len(nt) > 15 and nt in title_map:
+        if distinctive(nt) and nt in title_map:
             matches.extend(title_map[nt])
         matches = list({x["key"]: x for x in matches}.values())
 
@@ -901,7 +942,7 @@ def main():
             if args.watchlist_collection in v["cols"]:
                 d = norm_doi(v["fields"].get("DOI"))
                 nt = norm_title(v["fields"].get("title"))
-                copies = (doi_map.get(d, []) if d else []) + (title_map.get(nt, []) if len(nt) > 15 else [])
+                copies = (doi_map.get(d, []) if d else []) + (title_map.get(nt, []) if distinctive(nt) else [])
                 if not any(in_root(x) for x in copies):
                     target_col = classify_item(
                         v["fields"].get("title", ""),
@@ -1069,12 +1110,14 @@ def main():
                     "preprint_upgrades": len(preprint_upgrades),
                     "inbox_total": len(inbox_items),
                     "inbox_clean_dups": len(inbox_clean_dups),
+                    "inbox_protected": len(inbox_protected),
                     "inbox_to_move": len(inbox_to_move),
                     "missing_pdfs": len(missing_pdfs),
                     "root_missing_doi": len(root_missing_doi),
                     "watchlist_not_in_root": len(watchlist_candidates),
                 },
                 "actions": js_actions,
+                "inbox_protected": inbox_protected,
                 "watchlist_candidates": watchlist_candidates,
                 "missing_pdfs": missing_pdfs,
             },
@@ -1111,7 +1154,7 @@ def main():
     lines += [
         f"| 重复 DOI 组 | {len(dup_doi_groups)} | 含跨文件夹副本与收件箱副本 |",
         f"| 预印本 → 正式版可升级 | {len(preprint_upgrades)} | `{root_prefix}/*` 存预印本，库内已有正式期刊/会议版 |",
-        f"| 收件箱待核对 | {len(inbox_items)} | 其中 **{len(inbox_clean_dups)}** 篇为零批注重复副本，**{len(inbox_to_move)}** 篇待归类 |",
+        f"| 收件箱待核对 | {len(inbox_items)} | 其中 **{len(inbox_clean_dups)}** 篇重复副本可清理，**{len(inbox_protected)}** 篇重复但受保护，**{len(inbox_to_move)}** 篇待归类 |",
         f"| `{root_prefix}/*` 缺 DOI | {len(root_missing_doi)} | 可自动回填 DOI：**{len(backfill_dois)}** 篇 |",
         f"| 全库缺 PDF | {len(missing_pdfs)} | 详见 `missing_pdfs.csv` |",
     ]
@@ -1162,13 +1205,24 @@ def main():
         f"",
         f"## 3. 收件箱 `{args.inbox_collection or 'N/A'}` 清理方案（共 {len(inbox_items)} 篇）",
         f"",
-        f"### 3.1 可直接移入回收站的零批注重复副本（{len(inbox_clean_dups)} 篇）",
+        f"### 3.1 可移入回收站的重复副本（无批注、无笔记）（{len(inbox_clean_dups)} 篇）",
         f"",
         f"| 待清理 Key | 保留 Key | 保留所在目录 | 批注数 | 标题 |",
         f"|---|---|---|---:|---|",
     ]
     for x in inbox_clean_dups:
         lines.append(f"| `{x['key']}` | `{x['kept_key']}` | `{x['kept_col']}` | {x['ann_count']} | {x['title'][:70]} |")
+
+    if inbox_protected:
+        lines += [
+            f"",
+            f"重复但不会自动清理，请手动合并（{len(inbox_protected)} 篇）：",
+            f"",
+            f"| Key | 与它重复的 Key | 保留原因 | 标题 |",
+            f"|---|---|---|---|",
+        ]
+        for x in inbox_protected:
+            lines.append(f"| `{x['key']}` | `{x['kept_key']}` | {x['reason']} | {x['title'][:70]} |")
 
     lines += [
         f"",
@@ -1247,7 +1301,7 @@ def main():
 
     lines += [
         f"",
-        f"## 8. 安全执行更新的 3 个步骤",
+        f"## {8 if watchlist_candidates else 7}. 安全执行更新的 3 个步骤",
         f"",
         f"1. **启用插件**（只需一次）：在 Zotero 打开 `工具 → 插件`，启用 **Better BibTeX**（如已安装），按需启用 **Zotero MCP Plugin**。",
         f"2. **导入缺失条目**：在 Zotero 点击 `文件 → 导入`，选择 `01_missing_from_zotero.bib`（导入时**取消勾选**“将导入的文件放入新分类”）。",
