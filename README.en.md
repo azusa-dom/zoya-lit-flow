@@ -228,7 +228,11 @@ List what supports it, what contradicts it, and the pages. Mark anything not rea
 Then turn the gap into an experiment I could run, and show me a preview first.
 ```
 
-The assistant follows [SKILL.md](SKILL.md) (in Chinese).
+### Optional editing after the first draft
+
+The assistant shows you the full draft, then asks once whether to keep it or prepare a second version (大道至简). The default is to keep the draft. If you opt in, [`writing-clearly-and-concisely`](https://github.com/obra/the-elements-of-style/tree/main/skills/writing-clearly-and-concisely) cuts filler and replaces inflated wording. [`academic-humanizer`](https://github.com/AIScientists-Dev/academic-humanizer) then checks each claim against the available evidence, including citations, numbers and limits. You get a separate revision and a note on anything still unverified.
+
+For an existing draft, ask “Use zoya-lit-flow’s 大道至简 pass on this text and keep the original for comparison.” The [assistant](SKILL.md) handles this step in conversation. The terminal scripts do not run editing skills. See the [worked example](references/research_workflow.md#editing) in Chinese.
 
 <a id="options"></a>
 

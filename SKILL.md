@@ -5,8 +5,10 @@ description: >-
   against project PDFs and Better BibTeX, or turn
   a curated bibliography and source-checked observations into a literature review
   matrix, research background, evidence gaps, a proposal or a grant criteria map.
-  Use for citation traceability, counterevidence and project planning, not for
-  automatic deletion, unattended sync, funding submission or inferred results.
+  Offer an optional 大道至简 editing pass after drafting, or apply it on request
+  to an existing draft. Use for citation traceability, counterevidence and project
+  planning, not for automatic deletion, unattended sync, funding submission or
+  inferred results.
 ---
 
 # zoya-lit-flow
@@ -16,9 +18,9 @@ description: >-
 
 ## 研究背景、综述、缺口、开题或基金
 
-**默认分阶段对话，不一次生成终稿。** 如果用户没指定直接完成，第一轮只问最关键的选项：输出用途、拟检验的论断和目标读者。若这些已清楚，跳到证据范围，不重复询问。随后给出少量具体来源/待核选项，允许返回改判定；区分实测反例、间接证据、暂时缺全文。开题先给出方法和对照的可选路径再请用户定；基金只在用户确认实际征集后对照公告，预算、伦理和机构承诺未确认则标待补。最后发可读预览，请用户确认后再落盘。用户可以要求停在任一步。只有明确要求批处理时才在一次调用中生成整套输出。
+**默认分阶段对话，不一次生成终稿。** 如果用户没指定直接完成，第一轮只问最关键的选项：输出用途、拟检验的论断和目标读者。若这些已清楚，跳到证据范围，不重复询问。随后给出少量具体来源/待核选项，允许返回改判定；区分实测反例、间接证据、暂时缺全文。开题先给出方法和对照的可选路径再请用户定；基金只在用户确认实际征集后对照公告，预算、伦理和机构承诺未确认则标待补。最后展示完整初稿，在预览末尾按下文提供一次精修选择。用户确认后再落盘。用户可以要求停在任一步。只有明确要求批处理时才在一次调用中生成整套输出。
 
-用户想在终端完成相同问答时，运行 `python3 scripts/wizard.py`；保留 `research.py` 给已核对的表和批处理。两者都不会连接 Zotero。
+用户想在终端录入证据、预览和保存底稿时，运行 `python3 scripts/wizard.py`；保留 `research.py` 给已核对的表和批处理。两者都不会连接 Zotero 或调用写作技能。
 
 按需读 [研究流程](references/research_workflow.md) 和 [合成示例](examples/project.json)。以项目级 Better BibTeX 导出为书目信息来源，不改自动导出的文件。
 
@@ -29,6 +31,21 @@ description: >-
 5. 开题需要缺口、对照、结局、可否证标准、里程碑与失败备选。基金另从实际征集页核实条款、截止日期、资助范围、风险、资源和披露要求。若没给具体公告，只做开题或标明待补，不虚构资助承诺、预算或提交状态。
 
 输出按用途交付。先说最影响判断的一处证据或反例、下一步需核实的资料，再给用户可打开的文件。区分“程序检查通过”和“原文已人工复核”。
+
+### 写完正文后可选「大道至简」
+
+只在对话中交付本次请求的完整正文后问一次，不在选题时或每段之后问。把选择放在初稿下方，等用户选择再改写。
+
+> 保留这版，还是用「大道至简」再精修一版供你比较？
+
+默认保留原稿。用户跳过、未选择或只确认保存时，不精修。仅查文献、做表、列提纲或核对文库时不问。批处理或要求直接交付时不追问。用户已明确选择就照做。若用户带着现成稿件要求「大道至简」，直接精修，跳过前面的研究流程。
+
+**仅在用户选择精修后**，依次读取并应用以下两个技能的 `SKILL.md`。缺少某个技能时说明缺项，按下列规则完成相应步骤，不自动安装或声称已调用。
+
+1. 用 [`writing-clearly-and-concisely`](https://github.com/obra/the-elements-of-style/tree/main/skills/writing-clearly-and-concisely) 精简句子。删套话和空泛强调，用具体的动词替换华而不实的表达。保留术语、否定、必要的限定语和作者的论证顺序。
+2. 用 [AIScientists-Dev/academic-humanizer](https://github.com/AIScientists-Dev/academic-humanizer)（技能名 `academic-humanizer`）按[逐句核对规则](references/research_workflow.md#editing)对照原稿、精修稿和来源。逐项核对数字、单位、公式、引文键及定位。拆句或合句后，引文仍须紧跟其支持的论断。若简化改变了科学含义，恢复原有表述。原稿本身超出证据时，单列建议和依据，交作者判断。无法核实的标为待核。
+
+另给精修稿，简述影响解读的改动和待核处。保留原稿供比较，不覆盖文件，不重复询问是否精修。
 
 ## 文库对账与可选补检
 

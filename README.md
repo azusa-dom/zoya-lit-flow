@@ -224,7 +224,11 @@ git clone https://github.com/azusa-dom/zoya-lit-flow.git ~/.agents/skills/zoya-l
 再把缺口写成一个能做的实验，先给我看预览。
 ```
 
-助手照着 [SKILL.md](SKILL.md) 工作。
+### 写完再选「大道至简」
+
+助手先给你看完整初稿，再问一次「保留这版，还是用『大道至简』再精修一版供你比较？」默认保留原稿。选精修后，[`writing-clearly-and-concisely`](https://github.com/obra/the-elements-of-style/tree/main/skills/writing-clearly-and-concisely) 先删套话、换掉虚浮的词，[`academic-humanizer`](https://github.com/AIScientists-Dev/academic-humanizer) 再逐句核对引文、数字和结论的适用范围。你会看到独立的精修稿和待核处，原稿保留。
+
+已有稿件也可以直接说「用 zoya-lit-flow 的大道至简精修这段，保留原文供比较」。这一步由 [AI 助手](SKILL.md) 在对话中完成，终端脚本不调用写作技能。参见[逐句核对示例](references/research_workflow.md#editing)。
 
 <a id="options"></a>
 
